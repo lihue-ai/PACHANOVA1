@@ -10,8 +10,11 @@ import {
   Info,
   Clock,
   DollarSign,
-  Plus
+  Plus,
+  RefreshCw
 } from 'lucide-react';
+import { collection, query, onSnapshot, where, orderBy } from 'firebase/firestore';
+import { db } from '../firebase';
 import { useAuth } from '../context/AuthContext';
 
 interface Listing {
@@ -35,30 +38,31 @@ export default function SecondaryMarket() {
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   useEffect(() => {
-    fetchListings();
-  }, []);
-
-  const fetchListings = async () => {
-    try {
-      const response = await fetch('/api/secondary-market/listings');
-      const data = await response.json();
-      if (Array.isArray(data)) {
-        setListings(data);
-      } else {
-        console.error("Listings error: data is not an array", data);
-        setListings([]);
-      }
-    } catch (error) {
-      console.error("Error fetching listings:", error);
-      setListings([]);
-    } finally {
+    const q = query(collection(db, 'listings'), where('status', '==', 'active'), orderBy('createdAt', 'desc'));
+    
+    const unsubscribe = onSnapshot(q, (snapshot) => {
+      const data = snapshot.docs.map(doc => ({
+        id: doc.id,
+        ...doc.data()
+      } as Listing));
+      setListings(data);
       setLoading(false);
-    }
-  };
+    }, (error) => {
+      console.error("Secondary Market snapshot error:", error);
+      setLoading(false);
+    });
+
+    return () => unsubscribe();
+  }, []);
 
   const handleCreateListing = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!profile) return;
+
+    if (profile.kycStatus !== 'verified') {
+      alert("Debe completar su verificación KYC para listar tokens en el mercado secundario.");
+      return;
+    }
 
     setIsSubmitting(true);
     try {
@@ -75,7 +79,6 @@ export default function SecondaryMarket() {
       if (response.ok) {
         setShowListModal(false);
         setListAmount('');
-        fetchListings();
       } else {
         const data = await response.json();
         alert(data.error || "Error al crear la oferta");
@@ -89,6 +92,12 @@ export default function SecondaryMarket() {
 
   const handleBuy = async (listingId: string) => {
     if (!profile) return;
+
+    if (profile.kycStatus !== 'verified') {
+      alert("Debe completar su verificación KYC para comprar tokens en el mercado secundario.");
+      return;
+    }
+
     if (!confirm("¿Confirmar compra de tokens en el mercado secundario?")) return;
     
     setIsSubmitting(true);
@@ -104,7 +113,6 @@ export default function SecondaryMarket() {
       const data = await response.json();
       if (data.success) {
         alert("¡Compra realizada con éxito! Tus tokens han sido transferidos.");
-        fetchListings();
       } else {
         alert(`Error: ${data.error}`);
       }
@@ -116,79 +124,88 @@ export default function SecondaryMarket() {
   };
 
   return (
-    <div className="space-y-8">
+    <div className="space-y-10">
       {/* Header */}
-      <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
+      <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-6">
         <div>
-          <h1 className="text-3xl font-serif font-bold text-slate-900">Mercado Secundario</h1>
-          <p className="text-slate-500">Liquidez inmediata para tus activos inmobiliarios tokenizados.</p>
+          <h1 className="text-4xl font-serif font-bold text-brand-navy">Mercado Secundario</h1>
+          <p className="text-slate-500 font-medium mt-1">Liquidez inmediata para sus activos inmobiliarios tokenizados.</p>
         </div>
         <button 
           onClick={() => setShowListModal(true)}
-          className="flex items-center gap-2 px-6 py-3 gold-gradient text-white rounded-xl font-bold shadow-lg shadow-amber-500/20 hover:scale-105 transition-transform"
+          className="flex items-center gap-3 px-8 py-4 gold-gradient text-white rounded-2xl font-bold shadow-2xl shadow-amber-500/30 hover:scale-[1.02] transition-all"
         >
-          <Plus size={20} />
+          <Plus size={24} />
           Listar para Reventa
         </button>
       </div>
 
       {/* Market Overview */}
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-        <div className="bg-white p-6 rounded-2xl border border-slate-200 shadow-sm">
-          <div className="flex items-center gap-3 mb-4">
-            <div className="p-2 bg-amber-50 rounded-lg text-amber-600">
-              <TrendingUp size={20} />
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-10">
+        <div className="glass-card p-10 bg-white shadow-2xl border-slate-100 group hover:shadow-brand-gold/5 transition-all duration-500 rounded-[2rem]">
+          <div className="flex items-center gap-4 mb-8">
+            <div className="w-14 h-14 bg-amber-50 rounded-2xl flex items-center justify-center text-brand-gold shadow-lg shadow-amber-500/10">
+              <TrendingUp size={28} />
             </div>
-            <span className="text-sm font-bold text-slate-500 uppercase tracking-wider">Precio de Mercado</span>
+            <span className="text-[10px] font-bold text-slate-400 uppercase tracking-[0.2em]">Precio de Mercado</span>
           </div>
-          <div className="flex items-baseline gap-2">
-            <span className="text-3xl font-serif font-bold text-slate-900">$135.00</span>
-            <span className="text-emerald-500 text-sm font-bold flex items-center gap-1">
-              <ArrowUpRight size={14} />
+          <div className="flex items-baseline gap-4">
+            <span className="text-5xl font-serif font-bold text-brand-navy">$135.00</span>
+            <span className="text-emerald-600 text-sm font-bold flex items-center gap-1 bg-emerald-50 px-3 py-1.5 rounded-xl border border-emerald-100">
+              <ArrowUpRight size={18} />
               +8.3%
             </span>
           </div>
-          <p className="text-xs text-slate-400 mt-2">Basado en las últimas 10 transacciones</p>
+          <p className="text-[10px] text-slate-400 font-bold uppercase tracking-widest mt-6 flex items-center gap-2">
+            <Info size={12} />
+            Basado en las últimas 10 transacciones
+          </p>
         </div>
 
-        <div className="bg-white p-6 rounded-2xl border border-slate-200 shadow-sm">
-          <div className="flex items-center gap-3 mb-4">
-            <div className="p-2 bg-blue-50 rounded-lg text-blue-600">
-              <ShieldCheck size={20} />
+        <div className="glass-card p-10 bg-white shadow-2xl border-slate-100 group hover:shadow-brand-navy/5 transition-all duration-500 rounded-[2rem]">
+          <div className="flex items-center gap-4 mb-8">
+            <div className="w-14 h-14 bg-brand-navy/5 rounded-2xl flex items-center justify-center text-brand-navy shadow-lg shadow-brand-navy/5">
+              <ShieldCheck size={28} />
             </div>
-            <span className="text-sm font-bold text-slate-500 uppercase tracking-wider">Estándar ERC-3643</span>
+            <span className="text-[10px] font-bold text-slate-400 uppercase tracking-[0.2em]">Estándar ERC-3643</span>
           </div>
-          <div className="text-xl font-bold text-slate-900">Transferencia Segura</div>
-          <p className="text-xs text-slate-400 mt-2">Cumplimiento on-chain automatizado</p>
+          <div className="text-3xl font-serif font-bold text-brand-navy">Transferencia Segura</div>
+          <p className="text-[10px] text-slate-400 font-bold uppercase tracking-widest mt-6 flex items-center gap-2">
+            <ShieldCheck size={12} className="text-emerald-500" />
+            Cumplimiento on-chain automatizado
+          </p>
         </div>
 
-        <div className="bg-white p-6 rounded-2xl border border-slate-200 shadow-sm">
-          <div className="flex items-center gap-3 mb-4">
-            <div className="p-2 bg-slate-50 rounded-lg text-slate-600">
-              <Clock size={20} />
+        <div className="glass-card p-10 bg-white shadow-2xl border-slate-100 group hover:shadow-slate-500/5 transition-all duration-500 rounded-[2rem]">
+          <div className="flex items-center gap-4 mb-8">
+            <div className="w-14 h-14 bg-slate-50 rounded-2xl flex items-center justify-center text-slate-600 shadow-lg shadow-slate-500/5">
+              <Clock size={28} />
             </div>
-            <span className="text-sm font-bold text-slate-500 uppercase tracking-wider">Tiempo de Cierre</span>
+            <span className="text-[10px] font-bold text-slate-400 uppercase tracking-[0.2em]">Tiempo de Cierre</span>
           </div>
-          <div className="text-xl font-bold text-slate-900">Instantáneo</div>
-          <p className="text-xs text-slate-400 mt-2">Liquidación T+0 en la red Polygon</p>
+          <div className="text-3xl font-serif font-bold text-brand-navy">Instantáneo</div>
+          <p className="text-[10px] text-slate-400 font-bold uppercase tracking-widest mt-6 flex items-center gap-2">
+            <RefreshCw size={12} className="text-brand-gold" />
+            Liquidación T+0 en la red Polygon
+          </p>
         </div>
       </div>
 
       {/* Order Book / Listings */}
-      <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
-        <div className="p-6 border-b border-slate-100 flex justify-between items-center">
-          <h2 className="text-xl font-serif font-bold text-slate-900">Tablero de Ofertas</h2>
-          <div className="flex gap-2">
-            <div className="relative">
-              <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" size={16} />
+      <div className="glass-card overflow-hidden">
+        <div className="p-8 border-b border-slate-100 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
+          <h2 className="text-2xl font-serif font-bold text-brand-navy">Tablero de Ofertas</h2>
+          <div className="flex gap-3 w-full sm:w-auto">
+            <div className="relative flex-1 sm:flex-none">
+              <Search className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-300" size={18} />
               <input 
                 type="text" 
                 placeholder="Buscar..." 
-                className="pl-10 pr-4 py-2 bg-slate-50 border-none rounded-lg text-sm focus:ring-2 focus:ring-amber-500/20"
+                className="w-full pl-12 pr-6 py-3 bg-slate-50 border border-slate-100 rounded-xl text-sm font-medium focus:border-brand-gold outline-none transition-all"
               />
             </div>
-            <button className="p-2 bg-slate-50 text-slate-600 rounded-lg hover:bg-slate-100 transition-colors">
-              <Filter size={18} />
+            <button className="p-3 bg-slate-50 text-slate-600 rounded-xl border border-slate-100 hover:bg-slate-100 transition-all">
+              <Filter size={20} />
             </button>
           </div>
         </div>
@@ -196,56 +213,67 @@ export default function SecondaryMarket() {
         <div className="overflow-x-auto">
           <table className="w-full text-left">
             <thead>
-              <tr className="bg-slate-50 text-slate-500 text-xs font-bold uppercase tracking-wider">
-                <th className="px-6 py-4">Vendedor</th>
-                <th className="px-6 py-4">Cantidad (m²)</th>
-                <th className="px-6 py-4">Precio/m²</th>
-                <th className="px-6 py-4">Total</th>
-                <th className="px-6 py-4">Fecha</th>
-                <th className="px-6 py-4 text-right">Acción</th>
+              <tr className="bg-slate-50/50 text-slate-400 text-[10px] font-bold uppercase tracking-[0.2em]">
+                <th className="px-8 py-5">Vendedor</th>
+                <th className="px-8 py-5">Cantidad (m²)</th>
+                <th className="px-8 py-5">Precio/m²</th>
+                <th className="px-8 py-5">Total</th>
+                <th className="px-8 py-5">Fecha</th>
+                <th className="px-8 py-5 text-right">Acción</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
               {loading ? (
                 <tr>
-                  <td colSpan={6} className="px-6 py-12 text-center text-slate-400">
-                    Cargando mercado...
+                  <td colSpan={6} className="px-8 py-20 text-center">
+                    <div className="flex flex-col items-center gap-4">
+                      <div className="w-10 h-10 border-4 border-brand-gold border-t-transparent rounded-full animate-spin" />
+                      <p className="text-slate-400 font-bold text-xs uppercase tracking-widest">Cargando mercado...</p>
+                    </div>
                   </td>
                 </tr>
               ) : listings.length === 0 ? (
                 <tr>
-                  <td colSpan={6} className="px-6 py-12 text-center text-slate-400">
-                    No hay ofertas activas en este momento.
+                  <td colSpan={6} className="px-8 py-20 text-center">
+                    <p className="text-slate-400 italic text-sm font-medium">No hay ofertas activas en este momento.</p>
                   </td>
                 </tr>
               ) : (
                 listings.map((listing) => (
-                  <tr key={listing.id} className="hover:bg-slate-50/50 transition-colors">
-                    <td className="px-6 py-4">
-                      <div className="flex items-center gap-3">
-                        <div className="w-8 h-8 rounded-full bg-amber-100 text-amber-700 flex items-center justify-center font-bold text-xs">
+                  <tr key={listing.id} className="hover:bg-slate-50/50 transition-all duration-300 group">
+                    <td className="px-8 py-6">
+                      <div className="flex items-center gap-4">
+                        <div className="w-10 h-10 rounded-xl gold-gradient text-white flex items-center justify-center font-bold text-sm shadow-lg shadow-amber-500/10">
                           {listing.sellerName.charAt(0)}
                         </div>
-                        <span className="font-bold text-slate-900">{listing.sellerName}</span>
+                        <span className="font-bold text-brand-navy">{listing.sellerName}</span>
                       </div>
                     </td>
-                    <td className="px-6 py-4 font-mono text-slate-600">{listing.tokens} $PACHA</td>
-                    <td className="px-6 py-4 font-bold text-slate-900">${listing.pricePerToken}</td>
-                    <td className="px-6 py-4 font-bold text-amber-600">${listing.totalPrice.toLocaleString()}</td>
-                    <td className="px-6 py-4 text-slate-500 text-sm">
-                      {new Date(listing.createdAt).toLocaleDateString()}
+                    <td className="px-8 py-6">
+                      <span className="font-mono font-bold text-slate-600">{listing.tokens} $PACHA</span>
                     </td>
-                    <td className="px-6 py-4 text-right">
+                    <td className="px-8 py-6">
+                      <span className="font-serif font-bold text-brand-navy">${listing.pricePerToken}</span>
+                    </td>
+                    <td className="px-8 py-6">
+                      <span className="font-serif font-bold text-brand-gold">${listing.totalPrice.toLocaleString()}</span>
+                    </td>
+                    <td className="px-8 py-6">
+                      <span className="text-slate-500 text-xs font-bold uppercase tracking-wider">
+                        {new Date(listing.createdAt).toLocaleDateString()}
+                      </span>
+                    </td>
+                    <td className="px-8 py-6 text-right">
                       {profile?.uid !== listing.sellerId ? (
                         <button 
                           onClick={() => handleBuy(listing.id)}
                           disabled={isSubmitting}
-                          className="px-4 py-2 bg-slate-900 text-white rounded-lg text-sm font-bold hover:bg-slate-800 transition-colors disabled:opacity-50"
+                          className="px-6 py-2.5 bg-brand-navy text-white rounded-xl text-xs font-bold hover:bg-brand-navy/90 transition-all shadow-lg shadow-brand-navy/10 disabled:opacity-50"
                         >
                           Comprar
                         </button>
                       ) : (
-                        <span className="text-xs text-slate-400 italic">Tu oferta</span>
+                        <span className="text-[10px] font-bold text-slate-400 uppercase tracking-widest italic">Tu oferta</span>
                       )}
                     </td>
                   </tr>
@@ -271,56 +299,56 @@ export default function SecondaryMarket() {
               initial={{ scale: 0.95, opacity: 0 }}
               animate={{ scale: 1, opacity: 1 }}
               exit={{ scale: 0.95, opacity: 0 }}
-              className="relative w-full max-w-md bg-white rounded-2xl shadow-2xl overflow-hidden"
+              className="relative w-full max-w-md bg-white rounded-3xl shadow-2xl overflow-hidden border border-slate-100"
             >
-              <div className="p-6 border-b border-slate-100">
-                <h3 className="text-xl font-serif font-bold text-slate-900">Listar para Reventa</h3>
-                <p className="text-sm text-slate-500">Define la cantidad y el precio de tus tokens $PACHA.</p>
+              <div className="p-8 border-b border-slate-100 bg-slate-50/50">
+                <h3 className="text-2xl font-serif font-bold text-brand-navy">Listar para Reventa</h3>
+                <p className="text-sm text-slate-500 font-medium mt-1">Defina la cantidad y el precio de sus tokens $PACHA.</p>
               </div>
               
-              <form onSubmit={handleCreateListing} className="p-6 space-y-4">
+              <form onSubmit={handleCreateListing} className="p-8 space-y-6">
                 <div className="space-y-2">
-                  <label className="text-xs font-bold text-slate-500 uppercase tracking-wider">Cantidad a Vender (m²)</label>
+                  <label className="text-[10px] font-bold text-slate-400 uppercase tracking-[0.2em] ml-1">Cantidad a Vender (m²)</label>
                   <div className="relative">
-                    <Tag className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" size={18} />
+                    <Tag className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-300" size={20} />
                     <input 
                       type="number" 
                       value={listAmount}
                       onChange={(e) => setListAmount(e.target.value)}
                       placeholder="Ej. 10"
-                      className="w-full pl-10 pr-4 py-3 bg-slate-50 border-none rounded-xl focus:ring-2 focus:ring-amber-500/20"
+                      className="w-full pl-12 pr-6 py-4 bg-slate-50 border border-slate-100 rounded-2xl focus:border-brand-gold outline-none transition-all font-bold text-brand-navy"
                       required
                     />
                   </div>
-                  <p className="text-[10px] text-slate-400">Balance disponible: {profile?.pachaTokens || 0} $PACHA</p>
+                  <p className="text-[10px] font-bold text-slate-400 uppercase tracking-widest ml-1">Balance disponible: {profile?.pachaTokens || 0} $PACHA</p>
                 </div>
 
                 <div className="space-y-2">
-                  <label className="text-xs font-bold text-slate-500 uppercase tracking-wider">Precio por m² (USD)</label>
+                  <label className="text-[10px] font-bold text-slate-400 uppercase tracking-[0.2em] ml-1">Precio por m² (USD)</label>
                   <div className="relative">
-                    <DollarSign className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" size={18} />
+                    <DollarSign className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-300" size={20} />
                     <input 
                       type="number" 
                       value={listPrice}
                       onChange={(e) => setListPrice(e.target.value)}
                       placeholder="130"
-                      className="w-full pl-10 pr-4 py-3 bg-slate-50 border-none rounded-xl focus:ring-2 focus:ring-amber-500/20"
+                      className="w-full pl-12 pr-6 py-4 bg-slate-50 border border-slate-100 rounded-2xl focus:border-brand-gold outline-none transition-all font-bold text-brand-navy"
                       required
                     />
                   </div>
                 </div>
 
-                <div className="p-4 bg-amber-50 rounded-xl flex gap-3">
-                  <Info className="text-amber-600 shrink-0" size={18} />
-                  <p className="text-xs text-amber-800 leading-relaxed">
-                    Al listar tus tokens, estos quedarán bloqueados en el mercado hasta que se complete la venta o canceles la oferta.
+                <div className="p-5 bg-amber-50 rounded-2xl flex gap-4 border border-amber-100">
+                  <Info className="text-brand-gold shrink-0" size={20} />
+                  <p className="text-xs text-brand-gold font-medium leading-relaxed">
+                    Al listar sus tokens, estos quedarán bloqueados en el mercado hasta que se complete la venta o cancele la oferta.
                   </p>
                 </div>
 
                 <button 
                   type="submit"
                   disabled={isSubmitting}
-                  className="w-full py-4 gold-gradient text-white rounded-xl font-bold shadow-lg shadow-amber-500/20 hover:scale-[1.02] transition-transform disabled:opacity-50"
+                  className="w-full py-5 gold-gradient text-white rounded-2xl font-bold shadow-2xl shadow-amber-500/30 hover:scale-[1.02] transition-all disabled:opacity-50 text-lg"
                 >
                   {isSubmitting ? 'Procesando...' : 'Confirmar Oferta'}
                 </button>

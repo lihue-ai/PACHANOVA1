@@ -205,6 +205,7 @@ export default function Explorer3D() {
   const [loadingProgress, setLoadingProgress] = useState(0);
   const [isLoaded, setIsLoaded] = useState(false);
   const [terrainGroup, setTerrainGroup] = useState<THREE.Group | null>(null);
+  const [isAdminMode, setIsAdminMode] = useState(false);
   const navigate = useNavigate();
 
   useEffect(() => {
@@ -303,7 +304,7 @@ export default function Explorer3D() {
       </AnimatePresence>
 
       {/* 3D Canvas */}
-      <Canvas shadows dpr={[1, 2]}>
+      <Canvas shadows={{ type: THREE.PCFShadowMap }} dpr={[1, 2]}>
         <PerspectiveCamera makeDefault position={[150, 150, 150]} fov={50} />
         <OrbitControls 
           enableDamping 
@@ -347,61 +348,77 @@ export default function Explorer3D() {
                 exit={{ opacity: 0, scale: 0.8, y: 20 }}
                 className="w-72 glass-card p-6 border-brand-gold/30 shadow-2xl bg-white/95"
               >
-                <div className="flex justify-between items-start mb-4">
-                  <div className="flex items-center gap-2">
-                    <div className="w-8 h-8 gold-gradient rounded flex items-center justify-center">
-                      <Building2 className="text-white" size={16} />
+                <div className="flex justify-between items-start mb-6">
+                  <div className="flex items-center gap-3">
+                    <div className="w-10 h-10 gold-gradient rounded-xl flex items-center justify-center shadow-lg shadow-amber-500/20">
+                      <Building2 className="text-white" size={20} />
                     </div>
                     <div>
-                      <h4 className="text-sm font-bold text-brand-navy">Parcela #{selectedId}</h4>
-                      <p className="text-[10px] text-slate-400 uppercase font-bold tracking-wider">San Bartolo, PE</p>
+                      <h4 className="text-base font-serif font-bold text-brand-navy">Parcela #{selectedId}</h4>
+                      <p className="text-[10px] text-slate-400 uppercase font-bold tracking-[0.2em]">San Bartolo, PE</p>
                     </div>
                   </div>
-                  <button onClick={() => setSelectedId(null)} className="text-slate-400 hover:text-brand-navy">
-                    <X size={16} />
+                  <button onClick={() => setSelectedId(null)} className="text-slate-300 hover:text-brand-navy transition-colors">
+                    <X size={20} />
                   </button>
                 </div>
 
-                <div className="space-y-3 mb-6">
-                  <div className="flex justify-between text-xs">
-                    <span className="text-slate-500">Área Estimada</span>
+                <div className="space-y-4 mb-8">
+                  <div className="flex justify-between text-xs font-medium">
+                    <span className="text-slate-400 uppercase tracking-wider">Área Estimada</span>
                     <span className="font-bold text-brand-navy">1.00 m²</span>
                   </div>
-                  <div className="flex justify-between text-xs">
-                    <span className="text-slate-500">Valor Actual</span>
+                  <div className="flex justify-between text-xs font-medium">
+                    <span className="text-slate-400 uppercase tracking-wider">Valor Actual</span>
                     <span className="font-bold text-brand-gold">120.00 USD</span>
                   </div>
-                  <div className="flex justify-between text-xs">
-                    <span className="text-slate-500">Estado</span>
-                    <span className={cn("font-bold", isSold ? "text-red-500" : "text-green-600")}>
+                  <div className="flex justify-between text-xs font-medium">
+                    <span className="text-slate-400 uppercase tracking-wider">Estado</span>
+                    <span className={cn("font-bold px-2 py-0.5 rounded text-[10px] uppercase tracking-widest", 
+                      isSold ? "bg-red-50 text-red-500 border border-red-100" : "bg-emerald-50 text-emerald-600 border border-emerald-100")}>
                       {isSold ? "VENDIDA" : "Disponible"}
                     </span>
                   </div>
+                  {isAdminMode && parcelStatuses[selectedId] && (
+                    <div className="pt-4 border-t border-slate-100 space-y-3">
+                      <p className="text-[10px] font-bold text-brand-gold uppercase tracking-widest">Metadatos Administrativos</p>
+                      <div className="bg-slate-50 p-3 rounded-lg space-y-2">
+                        <div className="flex justify-between text-[10px]">
+                          <span className="text-slate-400">Owner UID</span>
+                          <span className="font-mono text-brand-navy truncate ml-2">{parcelStatuses[selectedId].ownerId || 'None'}</span>
+                        </div>
+                        <div className="flex justify-between text-[10px]">
+                          <span className="text-slate-400">Tokens Issued</span>
+                          <span className="font-bold text-brand-navy">{parcelStatuses[selectedId].tokensIssued || 0}</span>
+                        </div>
+                      </div>
+                    </div>
+                  )}
                 </div>
 
                 {isSold ? (
-                  <div className="bg-slate-100 p-3 rounded-lg text-center">
-                    <p className="text-xs font-bold text-slate-500">Esta parcela ya ha sido adquirida.</p>
+                  <div className="bg-slate-50 border border-slate-100 p-4 rounded-xl text-center">
+                    <p className="text-xs font-bold text-slate-400 uppercase tracking-widest">Adquirida</p>
                   </div>
                 ) : profile?.kycStatus === 'verified' ? (
                   <button 
                     onClick={handleInvest}
-                    className="w-full gold-gradient text-white py-2 rounded-lg text-sm font-bold shadow-lg hover:opacity-90 transition-all flex items-center justify-center gap-2"
+                    className="w-full gold-gradient text-white py-4 rounded-2xl text-sm font-bold shadow-2xl shadow-amber-500/30 hover:scale-[1.02] transition-all flex items-center justify-center gap-3"
                   >
-                    <ShoppingCart size={16} />
+                    <ShoppingCart size={18} />
                     Adquirir Fracción
                   </button>
                 ) : (
-                  <div className="space-y-3">
-                    <div className="bg-amber-50 border border-amber-100 p-3 rounded-lg flex items-start gap-2">
-                      <ShieldAlert className="text-amber-600 shrink-0" size={14} />
-                      <p className="text-[10px] text-amber-700 leading-tight">
+                  <div className="space-y-4">
+                    <div className="bg-amber-50 border border-amber-100 p-4 rounded-xl flex items-start gap-3">
+                      <ShieldAlert className="text-amber-600 shrink-0 mt-0.5" size={16} />
+                      <p className="text-[10px] text-amber-700 leading-relaxed font-medium">
                         Por seguridad normativa y protección del inversor, debe completar su validación de identidad antes de adquirir activos.
                       </p>
                     </div>
                     <button 
                       onClick={() => navigate('/kyc')}
-                      className="w-full bg-brand-navy text-white py-2 rounded-lg text-sm font-bold shadow-lg hover:bg-brand-navy/90 transition-all flex items-center justify-center gap-2"
+                      className="w-full bg-brand-navy text-white py-4 rounded-2xl text-sm font-bold shadow-2xl shadow-brand-navy/20 hover:bg-brand-navy/90 transition-all flex items-center justify-center gap-3"
                     >
                       Validar Identidad Ahora
                     </button>
@@ -414,32 +431,47 @@ export default function Explorer3D() {
       </Canvas>
 
       {/* Overlay UI */}
-      <div className="absolute top-6 left-6 pointer-events-none space-y-4">
-        <div className="glass-card p-4 bg-white/90 backdrop-blur-md border-white/20 shadow-xl pointer-events-auto">
-          <h2 className="text-lg font-bold text-brand-navy flex items-center gap-2">
-            <MapPin className="text-brand-gold" size={20} />
-            Explorador 3D PachaNova
-          </h2>
-          <p className="text-xs text-slate-500 mt-1">Gemelo Digital del Proyecto San Bartolo</p>
+      <div className="absolute top-8 left-8 pointer-events-none space-y-6">
+        <div className="glass-card p-6 bg-white/95 backdrop-blur-xl border-slate-100 shadow-2xl pointer-events-auto">
+          <div className="flex items-center justify-between gap-8">
+            <h2 className="text-2xl font-serif font-bold text-brand-navy flex items-center gap-3">
+              <MapPin className="text-brand-gold" size={24} />
+              Explorador 3D PachaNova
+            </h2>
+            {profile?.role === 'admin' && (
+              <button 
+                onClick={() => setIsAdminMode(!isAdminMode)}
+                className={cn(
+                  "px-4 py-2 rounded-xl text-[10px] font-bold uppercase tracking-widest transition-all",
+                  isAdminMode ? "bg-brand-navy text-white shadow-lg" : "bg-slate-100 text-slate-400 hover:bg-slate-200"
+                )}
+              >
+                {isAdminMode ? "Modo Admin: ON" : "Modo Admin: OFF"}
+              </button>
+            )}
+          </div>
+          <p className="text-xs text-slate-500 font-medium mt-1">Gemelo Digital del Proyecto San Bartolo</p>
         </div>
 
-        <div className="glass-card p-3 bg-white/90 backdrop-blur-md border-white/20 shadow-lg w-fit pointer-events-auto flex items-center gap-3">
-          <div className="w-8 h-8 rounded-full bg-brand-navy flex items-center justify-center">
-            <Compass className="text-brand-gold animate-pulse" size={18} />
+        <div className="glass-card p-4 bg-white/95 backdrop-blur-xl border-slate-100 shadow-xl w-fit pointer-events-auto flex items-center gap-4">
+          <div className="w-10 h-10 rounded-xl bg-brand-navy flex items-center justify-center shadow-lg shadow-brand-navy/20">
+            <Compass className="text-brand-gold animate-pulse" size={20} />
           </div>
           <div>
-            <p className="text-[10px] font-bold text-brand-navy uppercase tracking-tighter">Orientación Norte</p>
-            <p className="text-[9px] text-slate-400">Alineación Cardinal Activa</p>
+            <p className="text-[10px] font-bold text-brand-navy uppercase tracking-[0.2em]">Orientación Norte</p>
+            <p className="text-[9px] text-slate-400 font-bold">Alineación Cardinal Activa</p>
           </div>
         </div>
       </div>
 
-      <div className="absolute bottom-6 right-6 pointer-events-none">
-        <div className="glass-card p-4 bg-brand-navy/90 text-white border-white/10 shadow-xl max-w-xs">
-          <div className="flex items-start gap-3">
-            <Info className="text-brand-gold shrink-0 mt-1" size={16} />
+      <div className="absolute bottom-8 right-8 pointer-events-none">
+        <div className="glass-card p-6 bg-brand-navy/95 text-white border-white/10 shadow-2xl max-w-xs backdrop-blur-xl">
+          <div className="flex items-start gap-4">
+            <div className="w-10 h-10 rounded-xl bg-brand-gold/20 flex items-center justify-center shrink-0">
+              <Info className="text-brand-gold" size={20} />
+            </div>
             <div>
-              <p className="text-xs font-medium leading-relaxed">
+              <p className="text-xs font-medium leading-relaxed text-slate-200">
                 Navegue por el terreno y seleccione una parcela para ver detalles de tokenización y rendimiento proyectado.
               </p>
             </div>

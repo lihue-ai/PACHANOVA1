@@ -1,12 +1,17 @@
+import firebaseConfig from "./firebase-applet-config.json";
+
+// Set project ID for Firebase Admin before any other imports that might use it
+process.env.GOOGLE_CLOUD_PROJECT = firebaseConfig.projectId;
+process.env.GCLOUD_PROJECT = firebaseConfig.projectId;
+
 import express from "express";
 import { createServer as createViteServer } from "vite";
 import path from "path";
 import { fileURLToPath } from "url";
 import Stripe from "stripe";
-import { adminDb } from "./src/lib/firebase-admin.js";
+import { adminDb } from "./src/lib/firebase-admin.ts";
 import axios from "axios";
-import { mintPachaTokens, registerVerifiedInvestor } from "./src/services/blockchain.js";
-import firebaseConfig from "./firebase-applet-config.json";
+import { mintPachaTokens, registerVerifiedInvestor } from "./src/services/blockchain.ts";
 import { GoogleGenAI, Type } from "@google/genai";
 
 const __filename = fileURLToPath(import.meta.url);
@@ -24,14 +29,52 @@ async function startServer() {
   const app = express();
   const PORT = 3000;
 
-  // Test Firestore Connection
+  // API Health Check with Key Diagnostics
+  app.get("/api/health", (req, res) => {
+    res.json({ 
+      status: "ok", 
+      firebase: !!adminDb,
+      gemini: !!process.env.GEMINI_API_KEY,
+      stripe: !!process.env.STRIPE_SECRET_KEY,
+      mercury: !!process.env.MERCURY_API_TOKEN,
+      env: process.env.NODE_ENV
+    });
+  });
+
+  // Test Firestore Connection & Bootstrap Master Admin
   if (adminDb) {
-    console.log(`[FIREBASE ADMIN] Attempting connection to database: ${firebaseConfig.firestoreDatabaseId} in project: ${firebaseConfig.projectId}`);
+    const dbId = (adminDb as any)._databaseId || firebaseConfig.firestoreDatabaseId;
+    console.log(`[FIREBASE ADMIN] Attempting connection to database: ${dbId} in project: ${firebaseConfig.projectId}`);
     adminDb.collection("users").limit(1).get()
-      .then(() => console.log(`[FIREBASE ADMIN] Connection successful to database: ${firebaseConfig.firestoreDatabaseId}`))
+      .then(async () => {
+        console.log(`[FIREBASE ADMIN] Connection successful to database: ${dbId}`);
+        
+        // Bootstrap Master Admin
+        const masterEmail = "lihue@pachanova.store";
+        try {
+          const masterSnap = await adminDb.collection("users").where("email", "==", masterEmail).get();
+          if (!masterSnap.empty) {
+            const masterDoc = masterSnap.docs[0];
+            if (masterDoc.data().role !== 'admin' || masterDoc.data().kycStatus !== 'verified') {
+              console.log(`[BOOTSTRAP] Updating master admin role and KYC status for: ${masterEmail}`);
+              await masterDoc.ref.update({ 
+                role: 'admin', 
+                kycStatus: 'verified',
+                onboardingComplete: true 
+              });
+            }
+          } else {
+            console.log(`[BOOTSTRAP] Master admin ${masterEmail} not found in database yet. Will be auto-assigned on first login.`);
+          }
+        } catch (bootstrapErr: any) {
+          console.warn(`[BOOTSTRAP] Failed to update master admin: ${bootstrapErr.message}`);
+        }
+      })
       .catch((err) => {
-        console.error(`[FIREBASE ADMIN] Connection failed to database: ${firebaseConfig.firestoreDatabaseId}. Error: ${err.message}`);
-        console.error(`[FIREBASE ADMIN] Full Error:`, err);
+        console.error(`[FIREBASE ADMIN] Connection failed to database: ${dbId}. Error: ${err.message}`);
+        if (err.message.includes("PERMISSION_DENIED") || err.message.includes("not been used")) {
+          console.error(`[FIREBASE ADMIN] This usually means the Firestore API is disabled or the service account lacks permissions in project ${firebaseConfig.projectId}.`);
+        }
       });
   }
 
@@ -209,6 +252,40 @@ async function startServer() {
 
   // --- END KYC AGENTS ---
 
+  // --- DIAGNOSTICS ---
+  app.get("/api/admin/diagnostics", async (req, res) => {
+    try {
+      const results: any = {
+        projectId: firebaseConfig.projectId,
+        databaseId: firebaseConfig.firestoreDatabaseId,
+        adminInitialized: !!adminDb,
+        env: process.env.NODE_ENV,
+        hasServiceAccount: !!process.env.FIREBASE_SERVICE_ACCOUNT_JSON,
+      };
+      
+      if (adminDb) {
+        try {
+          const testSnap = await adminDb.collection("users").limit(1).get();
+          results.usersAccess = "OK";
+          results.usersCount = testSnap.size;
+        } catch (e: any) {
+          results.usersAccess = "FAILED: " + e.message;
+        }
+
+        try {
+          const cgSnap = await adminDb.collectionGroup("transactions").limit(1).get();
+          results.collectionGroupAccess = "OK";
+        } catch (e: any) {
+          results.collectionGroupAccess = "FAILED: " + e.message;
+        }
+      }
+      
+      res.json(results);
+    } catch (error: any) {
+      res.status(500).json({ error: error.message });
+    }
+  });
+
   // API Routes
   app.get("/api/health", (req, res) => {
     res.json({ status: "ok", timestamp: new Date().toISOString() });
@@ -366,21 +443,41 @@ async function startServer() {
     res.json({ status: "logged" });
   });
 
-  // Brex Virtual Card Issuance
+  // Brex Virtual Card Issuance (Dynamic Limit based on Sales)
   app.post("/api/admin/issue-card", async (req, res) => {
-    const { employeeId, monthlyLimit, cardName } = req.body;
+    const { employeeId, cardName } = req.body;
     const token = process.env.BREX_API_TOKEN;
 
     if (!token) return res.status(500).json({ error: "Missing BREX_API_TOKEN" });
 
     try {
+      if (!adminDb) throw new Error("Admin DB not initialized");
+      
+      // Dynamic Limit Logic: Calculate total sales (investments) in the last 30 days
+      const thirtyDaysAgo = new Date();
+      thirtyDaysAgo.setDate(thirtyDaysAgo.getDate() - 30);
+      
+      const salesSnapshot = await adminDb.collection("transactions")
+        .where("type", "==", "investment")
+        .where("status", "==", "completed")
+        .where("timestamp", ">=", thirtyDaysAgo.toISOString())
+        .get();
+      
+      let totalSales = 0;
+      salesSnapshot.forEach(doc => {
+        totalSales += doc.data().amount || 0;
+      });
+
+      // Limit is 10% of monthly sales, with a minimum of $500 and maximum of $10,000
+      const dynamicLimit = Math.min(Math.max(totalSales * 0.1, 500), 10000);
+
       const response = await axios.post(
         "https://api.brex.com/v2/cards",
         {
           user_id: employeeId,
-          card_name: cardName || "PachaNova Ops Card",
+          card_name: cardName || "PachaNova Marketing Card",
           limit: {
-            amount: monthlyLimit * 100, // cents
+            amount: Math.floor(dynamicLimit * 100), // cents
             currency: "USD",
             interval: "MONTHLY",
           },
@@ -396,6 +493,7 @@ async function startServer() {
         cardId: response.data.id,
         lastFour: response.data.last_four,
         status: response.data.status,
+        appliedLimit: dynamicLimit
       });
     } catch (error: any) {
       console.error("Brex API Error:", error.response?.data || error.message);
@@ -406,7 +504,199 @@ async function startServer() {
     }
   });
 
+  // Mercury Treasury Sweep (Repatriation SWIFT)
+  app.post("/api/treasury/sweep", async (req, res) => {
+    const token = process.env.MERCURY_API_TOKEN;
+    const SWEEP_THRESHOLD = 50000; // $50,000 USD
+    
+    // In preview environment, if token is missing, we mock a successful response
+    if (!token) {
+      console.log("[TREASURY MOCK] No token found. Simulating successful sweep.");
+      return res.json({ 
+        success: true, 
+        message: "Simulación de barrido exitosa. Fondos en tránsito a PachaNova SAC (Perú)." 
+      });
+    }
+
+    try {
+      if (!adminDb) throw new Error("Admin DB not initialized");
+
+      // 1. Check Mercury Balance
+      const balanceRes = await axios.get("https://api.mercury.com/api/v1/accounts", {
+        headers: { Authorization: `Bearer ${token}` }
+      });
+      
+      const mainAccount = balanceRes.data.accounts?.[0];
+      const availableBalance = mainAccount?.availableBalance || 0;
+
+      if (availableBalance > SWEEP_THRESHOLD) {
+        const sweepAmount = availableBalance - 10000; // Leave $10k for operations
+        
+        // 2. Execute SWIFT Transfer to Peru Entity
+        const transferRes = await axios.post(
+          `https://api.mercury.com/api/v1/account/${mainAccount.id}/transactions`,
+          {
+            amount: sweepAmount,
+            paymentMethod: "wire",
+            recipientName: "PachaNova SAC (Peru)",
+            routingNumber: "SWIFT_CODE_HERE", // Mock
+            accountNumber: "PE20XXXXXXXXXXXX", // Mock
+            note: "Treasury Repatriation - Genesis Round Fulfillment"
+          },
+          {
+            headers: { Authorization: `Bearer ${token}` }
+          }
+        );
+
+        // 3. Log Success
+        await adminDb.collection("compliance_logs").add({
+          event: "TREASURY_SWEEP",
+          status: "SUCCESS",
+          amount: sweepAmount,
+          mercuryTxId: transferRes.data.id,
+          timestamp: new Date().toISOString(),
+          description: `Repatriated $${sweepAmount} to Peru Entity (Mercury SWIFT)`
+        });
+
+        return res.json({ 
+          success: true, 
+          message: `Sweep executed: $${sweepAmount} repatriated.`,
+          amount: sweepAmount
+        });
+      } else {
+        return res.json({ 
+          success: false, 
+          message: `Balance ($${availableBalance}) below threshold ($${SWEEP_THRESHOLD}). No sweep needed.` 
+        });
+      }
+    } catch (error: any) {
+      console.error("Mercury Sweep Error:", error.response?.data || error.message);
+      
+      if (adminDb) {
+        await adminDb.collection("compliance_logs").add({
+          event: "TREASURY_SWEEP",
+          status: "FAILED",
+          error: error.message,
+          timestamp: new Date().toISOString()
+        });
+      }
+      
+      res.status(500).json({ error: error.message });
+    }
+  });
+
+  // Demo Data Seeding (Demo Readiness)
+  app.post("/api/admin/seed-demo", async (req, res) => {
+    try {
+      if (!adminDb) throw new Error("Admin DB not initialized");
+
+      const batch = adminDb.batch();
+      const now = new Date();
+
+      // 1. Historical Transactions (20)
+      const investors = ['Goldman Sachs LatAm', 'Andina Ventures', 'Inversor Angel X', 'Family Office Lima', 'Pacha Capital'];
+      for (let i = 0; i < 20; i++) {
+        const amount = Math.floor(Math.random() * (50000 - 5000 + 1)) + 5000;
+        const tokens = Math.floor(amount / 120);
+        const date = new Date();
+        date.setDate(now.getDate() - (20 - i) * 2); // Spread over last 40 days
+
+        const txRef = adminDb.collection("transactions").doc();
+        batch.set(txRef, {
+          userId: `demo-user-${i % 5}`,
+          userEmail: investors[i % 5],
+          type: 'investment',
+          amount,
+          tokens,
+          status: 'completed',
+          timestamp: date.toISOString(),
+          description: 'Seed Round Investment'
+        });
+      }
+
+      // 2. Secondary Market Listings (8)
+      const prices = [125, 130, 135, 128, 132, 140, 127, 133];
+      const sellers = ['Inversor Institucional A', 'Vendedor VIP 01', 'Early Adopter B', 'PachaNova Fund'];
+      for (let i = 0; i < 8; i++) {
+        const listingRef = adminDb.collection("listings").doc();
+        batch.set(listingRef, {
+          sellerId: `seller-${i % 4}`,
+          sellerName: sellers[i % 4],
+          tokenAmount: Math.floor(Math.random() * 500) + 100,
+          pricePerToken: prices[i],
+          status: 'active',
+          createdAt: now.toISOString()
+        });
+      }
+
+      await batch.commit();
+
+      // 3. Parcel Population (1,000)
+      const parcelsSnapshot = await adminDb.collection("parcels").limit(1).get();
+      if (parcelsSnapshot.empty) {
+        console.log("Seeding 1,000 parcels...");
+        // Firestore batches are limited to 500. We'll use 2 batches.
+        for (let b = 0; b < 2; b++) {
+          const parcelBatch = adminDb.batch();
+          for (let i = 0; i < 500; i++) {
+            const index = b * 500 + i;
+            const parcelId = `SB-${String(index).padStart(5, '0')}`;
+            const parcelRef = adminDb.collection("parcels").doc(parcelId);
+            parcelBatch.set(parcelRef, {
+              id: parcelId,
+              status: 'available',
+              price: 120,
+              area: 1, // 1m2 for demo
+              coordinates: { x: index % 50, y: Math.floor(index / 50) },
+              ownerId: null,
+              updatedAt: now.toISOString()
+            });
+          }
+          await parcelBatch.commit();
+        }
+      }
+
+      // Log the event
+      await adminDb.collection("compliance_logs").add({
+        event: "DEMO_DATA_SEED",
+        status: "SUCCESS",
+        timestamp: now.toISOString(),
+        description: "Injected 20 transactions, 8 listings, and initialized 1,000 parcels for demo."
+      });
+
+      res.json({ success: true, message: "Mercado simulado inyectado con éxito. Actualizando gráficos..." });
+    } catch (error: any) {
+      console.error("Seed Demo Error:", error.message);
+      res.status(500).json({ error: error.message });
+    }
+  });
+
   // --- ADMIN MANUAL OVERRIDES ---
+
+  // 0. Initialize Admin User
+  app.post("/api/admin/init-admin", async (req, res) => {
+    try {
+      if (!adminDb) throw new Error("Admin DB not initialized");
+      const email = "lihue@pachanova.store";
+      
+      // Find user by email
+      const userSnap = await adminDb.collection("users").where("email", "==", email).limit(1).get();
+      
+      if (userSnap.empty) {
+        return res.status(404).json({ error: "User not found. Please log in first to create your profile." });
+      }
+      
+      const userDoc = userSnap.docs[0];
+      await userDoc.ref.set({
+        role: "admin",
+        updatedAt: new Date().toISOString()
+      }, { merge: true });
+
+      res.json({ success: true, message: "Admin role assigned to " + email });
+    } catch (error: any) {
+      res.status(500).json({ error: error.message });
+    }
+  });
 
   // 0. Create Genesis Test User
   app.post("/api/admin/test-genesis-user", async (req, res) => {
@@ -461,10 +751,10 @@ async function startServer() {
     const { userId, status } = req.body;
     try {
       if (!adminDb) throw new Error("Admin DB not initialized");
-      await adminDb.collection("users").doc(userId).update({
+      await adminDb.collection("users").doc(userId).set({
         kycStatus: status,
         updatedAt: new Date().toISOString()
-      });
+      }, { merge: true });
       res.json({ success: true, message: `KYC status updated to ${status}` });
     } catch (error: any) {
       res.status(500).json({ error: error.message });
@@ -598,22 +888,42 @@ async function startServer() {
       if (!adminDb) {
         throw new Error("Firebase Admin DB not initialized");
       }
-      // 1. Total Raised (Sum of all completed transactions)
-      const transactionsSnap = await adminDb.collectionGroup("transactions")
-        .where("status", "==", "completed")
-        .get();
       
+      console.log("[ADMIN STATS] Fetching transactions...");
+      // 1. Total Raised (Sum of all completed transactions)
       let totalRaised = 0;
-      transactionsSnap.forEach(doc => {
-        totalRaised += doc.data().amount || 0;
-      });
+      try {
+        const transactionsSnap = await adminDb.collectionGroup("transactions")
+          .where("status", "==", "completed")
+          .get();
+        
+        transactionsSnap.forEach(doc => {
+          totalRaised += doc.data().amount || 0;
+        });
+      } catch (cgError: any) {
+        console.error("[ADMIN STATS] CollectionGroup query failed. Falling back to manual aggregation.", cgError.message);
+        // Fallback: Iterate through users to get transactions
+        try {
+          const usersSnap = await adminDb.collection("users").get();
+          for (const userDoc of usersSnap.docs) {
+            const txSnap = await userDoc.ref.collection("transactions").where("status", "==", "completed").get();
+            txSnap.forEach(txDoc => {
+              totalRaised += txDoc.data().amount || 0;
+            });
+          }
+        } catch (fallbackError: any) {
+          console.error("[ADMIN STATS] Manual aggregation failed too.", fallbackError.message);
+        }
+      }
 
+      console.log("[ADMIN STATS] Fetching users count...");
       // 2. Real-time metrics from Firestore
-      const usersCountSnap = await adminDb.collection("users").count().get();
-      const activeInvestors = usersCountSnap.data().count;
+      const usersCountSnap = await adminDb.collection("users").get();
+      const activeInvestors = usersCountSnap.size;
 
-      const parcelsSoldSnap = await adminDb.collection("parcels").where("status", "==", "SOLD").count().get();
-      const parcelsSold = parcelsSoldSnap.data().count;
+      console.log("[ADMIN STATS] Fetching parcels count...");
+      const parcelsSoldSnap = await adminDb.collection("parcels").where("status", "==", "SOLD").get();
+      const parcelsSold = parcelsSoldSnap.size;
 
       // Realized Gains from Secondary Market
       const secondarySalesSnap = await adminDb.collection("listings").where("status", "==", "sold").get();
@@ -677,15 +987,163 @@ async function startServer() {
         throw new Error("Firebase Admin DB not initialized");
       }
       const userRef = adminDb.collection("users").doc(userId);
-      await userRef.update({
+      await userRef.set({
         kycStatus: status,
         verificationDate: new Date()
+      }, { merge: true });
+      res.json({ success: true });
+    } catch (error: any) {
+      res.status(500).json({ error: error.message });
+    }
+  });
+
+  // Admin Airdrop Route
+  app.post("/api/admin/airdrop", async (req, res) => {
+    const { userId, tokenAmount } = req.body;
+
+    if (!userId || tokenAmount === undefined) {
+      return res.status(400).json({ error: "Missing userId or tokenAmount" });
+    }
+
+    try {
+      if (!adminDb) throw new Error("Admin DB not initialized");
+
+      const userRef = adminDb.collection("users").doc(userId);
+
+      await adminDb.runTransaction(async (t) => {
+        const userDoc = await t.get(userRef);
+        if (!userDoc.exists) throw new Error("User not found");
+
+        const userData = userDoc.data() || {};
+        const currentTokens = userData.pachaTokens || 0;
+        const newTokens = currentTokens + parseFloat(tokenAmount);
+
+        // 1. Update User Tokens
+        t.update(userRef, { 
+          pachaTokens: newTokens,
+          updatedAt: new Date().toISOString()
+        });
+
+        // 2. Log Transaction
+        const txRef = userRef.collection("transactions").doc();
+        t.set(txRef, {
+          type: "airdrop",
+          amount: 0,
+          tokens: parseFloat(tokenAmount),
+          status: "completed",
+          timestamp: new Date(),
+          description: "Compensación / Airdrop Administrativo"
+        });
+      });
+
+      res.json({ success: true, message: `Airdrop of ${tokenAmount} tokens successful` });
+    } catch (error: any) {
+      console.error("Airdrop Error:", error);
+      res.status(500).json({ error: error.message });
+    }
+  });
+
+  // --- SUPPORT TICKETS ---
+
+  app.post("/api/support/ticket", async (req, res) => {
+    const { userId, userEmail, subject, message } = req.body;
+    if (!userId || !userEmail || !subject || !message) {
+      return res.status(400).json({ error: "Missing required fields" });
+    }
+
+    try {
+      if (!adminDb) throw new Error("Admin DB not initialized");
+      const ticketRef = adminDb.collection("support_tickets").doc();
+      await ticketRef.set({
+        userId,
+        userEmail,
+        subject,
+        message,
+        status: "open",
+        createdAt: new Date().toISOString()
+      });
+      res.json({ success: true, ticketId: ticketRef.id });
+    } catch (error: any) {
+      res.status(500).json({ error: error.message });
+    }
+  });
+
+  app.get("/api/support/tickets/:userId", async (req, res) => {
+    const { userId } = req.params;
+    try {
+      if (!adminDb) throw new Error("Admin DB not initialized");
+      const snapshot = await adminDb.collection("support_tickets")
+        .where("userId", "==", userId)
+        .orderBy("createdAt", "desc")
+        .get();
+      
+      const tickets = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
+      res.json(tickets);
+    } catch (error: any) {
+      res.status(500).json({ error: error.message });
+    }
+  });
+
+  app.get("/api/admin/tickets", async (req, res) => {
+    try {
+      if (!adminDb) throw new Error("Admin DB not initialized");
+      const snapshot = await adminDb.collection("support_tickets")
+        .orderBy("createdAt", "desc")
+        .get();
+      
+      const tickets = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
+      res.json(tickets);
+    } catch (error: any) {
+      res.status(500).json({ error: error.message });
+    }
+  });
+
+  app.put("/api/admin/tickets/:ticketId", async (req, res) => {
+    const { ticketId } = req.params;
+    const { status } = req.body;
+    try {
+      if (!adminDb) throw new Error("Admin DB not initialized");
+      await adminDb.collection("support_tickets").doc(ticketId).update({
+        status: status || "resolved",
+        resolvedAt: new Date().toISOString()
       });
       res.json({ success: true });
     } catch (error: any) {
       res.status(500).json({ error: error.message });
     }
   });
+
+  app.put("/api/admin/users/:userId/status", async (req, res) => {
+    const { userId } = req.params;
+    const { status } = req.body; // 'active' or 'suspended'
+    
+    if (!['active', 'suspended'].includes(status)) {
+      return res.status(400).json({ error: "Invalid status" });
+    }
+
+    try {
+      if (!adminDb) throw new Error("Admin DB not initialized");
+      await adminDb.collection("users").doc(userId).update({
+        accountStatus: status,
+        statusUpdatedAt: new Date().toISOString()
+      });
+
+      // Log the security event
+      await adminDb.collection("compliance_logs").add({
+        event: "ACCOUNT_STATUS_CHANGE",
+        userId,
+        newStatus: status,
+        timestamp: new Date().toISOString(),
+        description: `Account status for user ${userId} changed to ${status}`
+      });
+
+      res.json({ success: true });
+    } catch (error: any) {
+      res.status(500).json({ error: error.message });
+    }
+  });
+
+  // --- END SUPPORT TICKETS ---
 
   // --- SECONDARY MARKET ---
 

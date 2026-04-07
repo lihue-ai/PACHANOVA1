@@ -1,113 +1,143 @@
-import React from 'react';
+import React, { useState, useEffect } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { formatCurrency, formatTokens } from '../lib/utils';
-import { Building2, MapPin, TrendingUp, Info, FileText } from 'lucide-react';
+import { Building2, MapPin, TrendingUp, Info, FileText, RefreshCw } from 'lucide-react';
 import { motion } from 'motion/react';
 import { Link } from 'react-router-dom';
-
-const assets = [
-  { 
-    id: 1, 
-    name: 'Residencial Pacha I', 
-    location: 'Medellín, Colombia', 
-    tokens: 450.25, 
-    value: 12500, 
-    yield: '8.5%',
-    image: 'https://images.unsplash.com/photo-1545324418-cc1a3fa10c00?auto=format&fit=crop&w=400&q=80',
-    txId: 'pi_3Pacha1'
-  },
-  { 
-    id: 2, 
-    name: 'Torre Nova Business', 
-    location: 'Santiago, Chile', 
-    tokens: 120.00, 
-    value: 3200, 
-    yield: '12.2%',
-    image: 'https://images.unsplash.com/photo-1486406146926-c627a92ad1ab?auto=format&fit=crop&w=400&q=80',
-    txId: 'pi_3Nova2'
-  },
-];
+import { collection, query, where, onSnapshot } from 'firebase/firestore';
+import { db } from '../firebase';
 
 export default function Portfolio() {
   const { profile } = useAuth();
+  const [userAssets, setUserAssets] = useState<any[]>([]);
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    if (!profile?.uid) return;
+
+    const q = query(collection(db, 'parcels'), where('ownerId', '==', profile.uid));
+    const unsubscribe = onSnapshot(q, (snapshot) => {
+      const assets = snapshot.docs.map(doc => ({
+        id: doc.id,
+        name: `Parcela ${doc.id}`,
+        location: 'PachaNova Estate, Perú',
+        tokens: 1, // Each parcel in this demo is 1 token for simplicity
+        value: doc.data().price || 120,
+        yield: '18%',
+        image: `https://picsum.photos/seed/${doc.id}/800/600`,
+        txId: doc.id
+      }));
+      setUserAssets(assets);
+      setLoading(false);
+    }, (error) => {
+      console.error("Portfolio snapshot error:", error);
+      setLoading(false);
+    });
+
+    return () => unsubscribe();
+  }, [profile?.uid]);
+
+  if (loading) {
+    return (
+      <div className="flex items-center justify-center h-64">
+        <RefreshCw className="animate-spin text-brand-gold" size={32} />
+      </div>
+    );
+  }
 
   return (
-    <div className="space-y-8">
-      <div className="flex justify-between items-end">
-        <div>
-          <h2 className="text-2xl font-bold text-brand-navy">Su Portafolio</h2>
-          <p className="text-slate-500">Activos inmobiliarios tokenizados bajo su titularidad.</p>
+    <div className="space-y-10 p-2">
+      <div className="flex flex-col md:flex-row md:items-end justify-between gap-6">
+        <div className="space-y-2">
+          <h2 className="text-4xl font-serif font-bold text-brand-navy">Su Portafolio</h2>
+          <p className="text-slate-500 font-medium">Activos inmobiliarios tokenizados bajo su titularidad legal.</p>
         </div>
-        <div className="text-right">
-          <p className="text-sm text-slate-500 font-medium uppercase tracking-widest">Total Invertido</p>
-          <p className="text-3xl font-bold text-brand-gold">{formatCurrency((profile?.pachaTokens || 0) * 1.15)}</p>
+        <div className="bg-white p-6 rounded-3xl shadow-xl border border-slate-50 text-right min-w-[240px]">
+          <p className="text-[10px] text-slate-400 font-bold uppercase tracking-[0.2em] mb-1">Valor Total Estimado</p>
+          <p className="text-4xl font-serif font-bold text-brand-gold">{formatCurrency((profile?.pachaTokens || 0) * 1.15)}</p>
         </div>
       </div>
 
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
-        {assets.map((asset, i) => (
-          <motion.div
-            key={asset.id}
-            initial={{ opacity: 0, y: 20 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ delay: i * 0.1 }}
-            className="glass-card overflow-hidden group"
-          >
-            <div className="h-48 overflow-hidden relative">
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-10">
+        {userAssets.length === 0 ? (
+          <div className="col-span-full py-20 text-center glass-card bg-white border-slate-100">
+            <Building2 className="mx-auto text-slate-200 mb-4" size={64} />
+            <h3 className="text-xl font-serif font-bold text-brand-navy">Aún no posee activos</h3>
+            <p className="text-slate-500 mt-2">Explore el mercado para comenzar su portafolio de inversión.</p>
+            <Link to="/explorer" className="inline-block mt-6 px-8 py-3 gold-gradient text-white font-bold rounded-xl shadow-lg">
+              Explorar Proyectos
+            </Link>
+          </div>
+        ) : (
+          userAssets.map((asset, i) => (
+            <motion.div
+              key={asset.id}
+              initial={{ opacity: 0, y: 20 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ delay: i * 0.1 }}
+              className="glass-card overflow-hidden group bg-white shadow-2xl border-slate-100 rounded-[2rem]"
+            >
+            <div className="h-64 overflow-hidden relative">
               <img 
                 src={asset.image} 
                 alt={asset.name} 
-                className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
+                className="w-full h-full object-cover group-hover:scale-110 transition-transform duration-700"
                 referrerPolicy="no-referrer"
               />
-              <div className="absolute top-4 right-4 bg-white/90 backdrop-blur px-3 py-1 rounded-full text-xs font-bold text-brand-navy shadow-sm">
+              <div className="absolute inset-0 bg-gradient-to-t from-brand-navy/60 to-transparent" />
+              <div className="absolute top-6 right-6 bg-white/95 backdrop-blur px-4 py-2 rounded-2xl text-[10px] font-bold text-brand-navy shadow-xl border border-white/20 uppercase tracking-widest">
                 Rendimiento: {asset.yield}
               </div>
+              <div className="absolute bottom-6 left-6 text-white">
+                <h4 className="text-2xl font-serif font-bold">{asset.name}</h4>
+                <div className="flex items-center gap-2 text-white/80 text-xs font-medium mt-1">
+                  <MapPin size={14} className="text-brand-gold" />
+                  <span>{asset.location}</span>
+                </div>
+              </div>
             </div>
-            <div className="p-6">
-              <div className="flex justify-between items-start mb-4">
-                <div>
-                  <h4 className="text-lg font-bold text-brand-navy">{asset.name}</h4>
-                  <div className="flex items-center gap-1 text-slate-400 text-xs">
-                    <MapPin size={12} />
-                    <span>{asset.location}</span>
-                  </div>
+            <div className="p-8">
+              <div className="grid grid-cols-2 gap-8 py-6 border-b border-slate-50">
+                <div className="space-y-1">
+                  <p className="text-[10px] text-slate-400 uppercase font-bold tracking-widest">Tokens en Propiedad</p>
+                  <p className="text-xl font-bold text-brand-navy">{formatTokens(asset.tokens)} $PACHA</p>
                 </div>
-                <div className="text-right">
-                  <p className="text-xs text-slate-400 font-medium">Tokens</p>
-                  <p className="font-bold text-brand-navy">{formatTokens(asset.tokens)} $PACHA</p>
+                <div className="text-right space-y-1">
+                  <p className="text-[10px] text-slate-400 uppercase font-bold tracking-widest">Plusvalía Est.</p>
+                  <p className="text-xl font-bold text-emerald-600">+15.4%</p>
                 </div>
               </div>
 
-              <div className="grid grid-cols-2 gap-4 py-4 border-y border-slate-100">
-                <div>
-                  <p className="text-[10px] text-slate-400 uppercase font-bold tracking-wider">Valor de Adquisición</p>
-                  <p className="text-sm font-bold text-brand-navy">{formatCurrency(asset.value)}</p>
+              <div className="grid grid-cols-2 gap-8 py-6">
+                <div className="space-y-1">
+                  <p className="text-[10px] text-slate-400 uppercase font-bold tracking-widest">Valor de Adquisición</p>
+                  <p className="text-lg font-bold text-brand-navy">{formatCurrency(asset.value)}</p>
                 </div>
-                <div className="text-right">
-                  <p className="text-[10px] text-slate-400 uppercase font-bold tracking-wider">Plusvalía Est.</p>
-                  <p className="text-sm font-bold text-green-600">+15.4%</p>
+                <div className="text-right space-y-1">
+                  <p className="text-[10px] text-slate-400 uppercase font-bold tracking-widest">ID de Transacción</p>
+                  <p className="text-xs font-mono text-slate-400 truncate">{asset.txId}</p>
                 </div>
               </div>
 
-              <div className="mt-6 flex gap-3">
-                <button className="flex-1 py-2 gold-gradient text-white text-sm font-bold rounded-lg shadow-md hover:opacity-90 transition-all">
+              <div className="mt-8 flex gap-4">
+                <button className="flex-1 py-4 bg-brand-navy text-white text-xs font-bold rounded-2xl shadow-xl shadow-brand-navy/20 hover:scale-[1.02] active:scale-[0.98] transition-all">
                   Invertir Más
                 </button>
                 <Link 
                   to={`/certificate/${asset.txId}`}
-                  className="px-3 py-2 bg-brand-navy/5 text-brand-navy rounded-lg hover:bg-brand-navy/10 transition-all flex items-center justify-center"
-                  title="Ver Certificado"
+                  className="w-14 h-14 bg-slate-50 text-brand-navy rounded-2xl hover:bg-slate-100 transition-all flex items-center justify-center shadow-inner border border-slate-100"
+                  title="Ver Certificado Legal"
                 >
-                  <FileText size={18} />
+                  <FileText size={20} />
                 </Link>
-                <button className="px-3 py-2 bg-slate-100 text-slate-600 rounded-lg hover:bg-slate-200 transition-all">
-                  <Info size={18} />
+                <button className="w-14 h-14 bg-slate-50 text-slate-600 rounded-2xl hover:bg-slate-100 transition-all flex items-center justify-center shadow-inner border border-slate-100">
+                  <Info size={20} />
                 </button>
               </div>
             </div>
           </motion.div>
-        ))}
+          ))
+        )}
       </div>
     </div>
   );

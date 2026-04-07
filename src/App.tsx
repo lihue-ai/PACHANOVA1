@@ -11,13 +11,27 @@ import AdminDashboard from './components/AdminDashboard';
 import Certificate from './components/Certificate';
 import Login from './components/Login';
 import SecondaryMarket from './components/SecondaryMarket';
+import Support from './components/Support';
+import Settings from './components/Settings';
+import Onboarding from './components/Onboarding';
 
-function PrivateRoute({ children }: { children: React.ReactNode }) {
-  const { user, loading } = useAuth();
+function PrivateRoute({ children, noLayout = false }: { children: React.ReactNode, noLayout?: boolean }) {
+  const { user, profile, loading } = useAuth();
   
   if (loading) return null;
   if (!user) return <Navigate to="/login" />;
   
+  // Redirect to dashboard if onboarding is complete
+  if (profile?.onboardingComplete && window.location.pathname === '/onboarding') {
+    return <Navigate to="/dashboard" />;
+  }
+  
+  // Redirect to onboarding if not complete
+  if (profile && !profile.onboardingComplete && window.location.pathname !== '/onboarding') {
+    return <Navigate to="/onboarding" />;
+  }
+  
+  if (noLayout) return <>{children}</>;
   return <Layout>{children}</Layout>;
 }
 
@@ -38,6 +52,14 @@ export default function App() {
         <Routes>
           <Route path="/" element={<Landing />} />
           <Route path="/login" element={<Login />} />
+          <Route 
+            path="/onboarding" 
+            element={
+              <PrivateRoute noLayout>
+                <Onboarding />
+              </PrivateRoute>
+            } 
+          />
           <Route 
             path="/dashboard" 
             element={
@@ -91,6 +113,22 @@ export default function App() {
             element={
               <PrivateRoute>
                 <KYC />
+              </PrivateRoute>
+            } 
+          />
+          <Route 
+            path="/support" 
+            element={
+              <PrivateRoute>
+                <Support />
+              </PrivateRoute>
+            } 
+          />
+          <Route 
+            path="/settings" 
+            element={
+              <PrivateRoute>
+                <Settings />
               </PrivateRoute>
             } 
           />

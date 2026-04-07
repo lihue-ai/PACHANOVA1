@@ -23,7 +23,15 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
+    let unsubscribeProfile: (() => void) | null = null;
+
     const unsubscribeAuth = onAuthStateChanged(auth, async (firebaseUser) => {
+      // Cleanup previous profile listener if it exists
+      if (unsubscribeProfile) {
+        unsubscribeProfile();
+        unsubscribeProfile = null;
+      }
+
       // If a master admin is already set, don't let Firebase Auth overwrite it
       if (profile?.uid === 'master-admin-uid') {
         return;
@@ -34,39 +42,84 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       if (firebaseUser) {
         // Ensure profile exists
         const userDocRef = doc(db, 'users', firebaseUser.uid);
-        const userDoc = await getDoc(userDocRef);
         
-        if (!userDoc.exists()) {
-          const newProfile: Partial<UserProfile> = {
-            uid: firebaseUser.uid,
-            displayName: firebaseUser.displayName || 'Inversor PachaNova',
-            email: firebaseUser.email || '',
-            kycStatus: 'pending',
-            walletBalance: 0,
-            pachaTokens: 0,
-            role: 'user', // Default role
-            createdAt: serverTimestamp(),
-          };
-          await setDoc(userDocRef, newProfile);
-        }
-
-        // Listen to profile changes
-        const unsubscribeProfile = onSnapshot(userDocRef, (doc) => {
-          if (doc.exists()) {
-            setProfile(doc.data() as UserProfile);
+        try {
+          const userDoc = await getDoc(userDocRef);
+          
+          if (!userDoc.exists()) {
+            const isMasterAdmin = firebaseUser.email === 'lihue@pachanova.store';
+            const newProfile: Partial<UserProfile> = {
+              uid: firebaseUser.uid,
+              displayName: firebaseUser.displayName || (isMasterAdmin ? 'Master Admin' : 'Inversor PachaNova'),
+              email: firebaseUser.email || '',
+              kycStatus: isMasterAdmin ? 'verified' : 'pending',
+              walletBalance: isMasterAdmin ? 1000000 : 0,
+              pachaTokens: isMasterAdmin ? 50000 : 0,
+              role: isMasterAdmin ? 'admin' : 'user',
+              createdAt: serverTimestamp(),
+              onboardingComplete: isMasterAdmin,
+            };
+            await setDoc(userDocRef, newProfile);
           }
-        }, (error) => {
-          console.error("Firestore Profile Error:", error);
-        });
 
-        return () => unsubscribeProfile();
+          // Listen to profile changes
+          unsubscribeProfile = onSnapshot(userDocRef, (doc) => {
+            if (doc.exists()) {
+              const data = doc.data() as UserProfile;
+              // Force admin role for master email
+              if (firebaseUser.email === "lihue@pachanova.store") {
+                data.role = 'admin';
+                data.kycStatus = 'verified';
+                data.onboardingComplete = true;
+              }
+              setProfile(data);
+            } else if (firebaseUser.email === "lihue@pachanova.store") {
+              // Fallback if doc doesn't exist yet for master admin
+              setProfile({
+                uid: firebaseUser.uid,
+                email: firebaseUser.email || '',
+                displayName: firebaseUser.displayName || 'Master Admin',
+                kycStatus: 'verified',
+                walletBalance: 1000000,
+                pachaTokens: 50000,
+                role: 'admin',
+                onboardingComplete: true,
+                createdAt: new Date()
+              });
+            }
+            setLoading(false);
+          }, (error) => {
+            console.error("Firestore Profile Error:", error);
+            // Fail-safe for master admin
+            if (firebaseUser.email === "lihue@pachanova.store") {
+              setProfile({
+                uid: firebaseUser.uid,
+                email: firebaseUser.email || '',
+                displayName: firebaseUser.displayName || 'Master Admin',
+                kycStatus: 'verified',
+                walletBalance: 1000000,
+                pachaTokens: 50000,
+                role: 'admin',
+                onboardingComplete: true,
+                createdAt: new Date()
+              });
+            }
+            setLoading(false);
+          });
+        } catch (error) {
+          console.error("Error fetching/creating user profile:", error);
+          setLoading(false);
+        }
       } else {
         setProfile(null);
+        setLoading(false);
       }
-      setLoading(false);
     });
 
-    return () => unsubscribeAuth();
+    return () => {
+      unsubscribeAuth();
+      if (unsubscribeProfile) unsubscribeProfile();
+    };
   }, []);
 
   const signInWithGoogle = async () => {

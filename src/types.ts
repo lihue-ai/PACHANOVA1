@@ -6,9 +6,15 @@ export interface UserProfile {
   walletBalance: number;
   pachaTokens: number;
   role?: 'admin' | 'user';
+  accountStatus?: 'active' | 'suspended';
+  amlRisk?: 'Low' | 'Medium' | 'High';
   createdAt: any;
   amlRiskLevel?: string;
   fullName?: string;
+  onboardingComplete?: boolean;
+  phoneNumber?: string;
+  country?: string;
+  investmentIntent?: string;
 }
 
 export interface AdminStats {

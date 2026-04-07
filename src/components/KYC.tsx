@@ -58,23 +58,23 @@ export default function KYC() {
   ];
 
   return (
-    <div className="max-w-4xl mx-auto">
-      <div className="glass-card p-8 mb-8">
-        <div className="flex items-center gap-4 mb-8">
+    <div className="max-w-5xl mx-auto space-y-10">
+      <div className="glass-card p-12 bg-white shadow-2xl border-slate-100">
+        <div className="flex flex-col md:flex-row md:items-center gap-8 mb-12">
           <div className={cn(
-            "p-3 rounded-xl",
-            profile?.kycStatus === 'verified' ? "bg-green-100 text-green-600" : "bg-brand-gold/10 text-brand-gold"
+            "w-20 h-20 rounded-2xl flex items-center justify-center shadow-xl",
+            profile?.kycStatus === 'verified' ? "bg-emerald-50 text-emerald-600 shadow-emerald-500/10" : "bg-brand-gold/10 text-brand-gold shadow-brand-gold/10"
           )}>
-            <UserCheck size={32} />
+            <UserCheck size={40} />
           </div>
-          <div>
-            <h2 className="text-2xl font-bold text-brand-navy">Validación de Identidad (KYC)</h2>
-            <p className="text-slate-500">Cumplimiento normativo para inversores acreditados.</p>
+          <div className="flex-1">
+            <h2 className="text-4xl font-serif font-bold text-brand-navy">Validación de Identidad (KYC)</h2>
+            <p className="text-slate-500 font-medium mt-1">Cumplimiento normativo para inversores institucionales y acreditados.</p>
           </div>
-          <div className="ml-auto">
+          <div className="shrink-0">
             <span className={cn(
-              "px-4 py-1 rounded-full text-xs font-bold uppercase tracking-widest",
-              profile?.kycStatus === 'verified' ? "bg-green-100 text-green-600" : "bg-yellow-100 text-yellow-600"
+              "px-6 py-2 rounded-2xl text-[10px] font-bold uppercase tracking-[0.2em] border shadow-sm",
+              profile?.kycStatus === 'verified' ? "bg-emerald-50 text-emerald-600 border-emerald-100" : "bg-amber-50 text-brand-gold border-amber-100"
             )}>
               {profile?.kycStatus === 'verified' ? 'Verificado' : 'En Proceso'}
             </span>
@@ -82,81 +82,112 @@ export default function KYC() {
         </div>
 
         {verifying ? (
-          <div className="py-12 flex flex-col items-center justify-center space-y-4">
-            <Loader2 className="text-brand-gold animate-spin" size={48} />
-            <div className="text-center">
-              <h3 className="text-lg font-bold text-brand-navy">Orquestando Agentes de Identidad...</h3>
-              <p className="text-sm text-slate-500">Analizando documento y verificando antecedentes AML.</p>
+          <div className="py-20 flex flex-col items-center justify-center space-y-8">
+            <div className="relative">
+              <Loader2 className="text-brand-gold animate-spin" size={64} />
+              <div className="absolute inset-0 flex items-center justify-center">
+                <ShieldCheck className="text-brand-navy" size={24} />
+              </div>
             </div>
-            <div className="w-full max-w-xs bg-slate-100 h-2 rounded-full overflow-hidden">
+            <div className="text-center space-y-2">
+              <h3 className="text-2xl font-serif font-bold text-brand-navy">Orquestando Agentes de Identidad...</h3>
+              <p className="text-slate-500 font-medium">Analizando documento y verificando antecedentes AML en tiempo real.</p>
+            </div>
+            <div className="w-full max-w-md bg-slate-100 h-3 rounded-full overflow-hidden shadow-inner">
               <motion.div 
                 initial={{ width: 0 }}
                 animate={{ width: '100%' }}
-                transition={{ duration: 15 }}
-                className="h-full gold-gradient"
+                transition={{ duration: 15, ease: "easeInOut" }}
+                className="h-full bg-brand-gold shadow-[0_0_15px_rgba(212,175,55,0.5)]"
               />
             </div>
           </div>
         ) : result ? (
           <motion.div 
-            initial={{ opacity: 0, scale: 0.95 }}
-            animate={{ opacity: 1, scale: 1 }}
-            className="py-8 border-t border-slate-100"
+            initial={{ opacity: 0, y: 20 }}
+            animate={{ opacity: 1, y: 0 }}
+            className="py-10 border-t border-slate-50 space-y-10"
           >
-            <div className="flex items-center gap-3 mb-6">
-              {result.amlVerdict.approved ? (
-                <CheckCircle2 className="text-green-500" size={24} />
-              ) : (
-                <XCircle className="text-red-500" size={24} />
-              )}
-              <h3 className="text-xl font-bold text-brand-navy">Resultado de Verificación</h3>
+            <div className="flex items-center gap-4">
+              <div className={cn(
+                "p-3 rounded-xl",
+                result.amlVerdict.approved ? "bg-emerald-50 text-emerald-600" : "bg-red-50 text-red-600"
+              )}>
+                {result.amlVerdict.approved ? <CheckCircle2 size={32} /> : <XCircle size={32} />}
+              </div>
+              <h3 className="text-3xl font-serif font-bold text-brand-navy">Resultado de Verificación</h3>
             </div>
 
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-6 mb-8">
-              <div className="bg-slate-50 p-4 rounded-xl">
-                <p className="text-xs text-slate-400 uppercase font-bold mb-2">Datos Extraídos (Agente Documental)</p>
-                <p className="text-sm font-medium text-brand-navy">Nombre: {result.documentData.fullName}</p>
-                <p className="text-sm font-medium text-brand-navy">ID: {result.documentData.idNumber}</p>
-                <p className="text-sm font-medium text-brand-navy">Expira: {result.documentData.expiryDate}</p>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-10">
+              <div className="bg-slate-50 p-8 rounded-3xl border border-slate-100 space-y-4">
+                <p className="text-[10px] text-slate-400 uppercase font-bold tracking-widest">Datos Extraídos (Agente Documental)</p>
+                <div className="space-y-2">
+                  <div className="flex justify-between border-b border-slate-200 pb-2">
+                    <span className="text-sm text-slate-500">Nombre Completo</span>
+                    <span className="text-sm font-bold text-brand-navy">{result.documentData.fullName}</span>
+                  </div>
+                  <div className="flex justify-between border-b border-slate-200 pb-2">
+                    <span className="text-sm text-slate-500">Número de ID</span>
+                    <span className="text-sm font-bold text-brand-navy">{result.documentData.idNumber}</span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-sm text-slate-500">Fecha de Expiración</span>
+                    <span className="text-sm font-bold text-brand-navy">{result.documentData.expiryDate}</span>
+                  </div>
+                </div>
               </div>
-              <div className="bg-slate-50 p-4 rounded-xl">
-                <p className="text-xs text-slate-400 uppercase font-bold mb-2">Veredicto AML (Agente Inteligencia)</p>
-                <p className="text-sm font-medium text-brand-navy">Nivel de Riesgo: <span className="capitalize">{result.amlVerdict.riskLevel}</span></p>
-                <p className="text-sm text-slate-600 mt-1">{result.amlVerdict.findings}</p>
+              <div className="bg-slate-50 p-8 rounded-3xl border border-slate-100 space-y-4">
+                <p className="text-[10px] text-slate-400 uppercase font-bold tracking-widest">Veredicto AML (Agente Inteligencia)</p>
+                <div className="space-y-2">
+                  <div className="flex justify-between border-b border-slate-200 pb-2">
+                    <span className="text-sm text-slate-500">Nivel de Riesgo</span>
+                    <span className={cn("text-sm font-bold uppercase tracking-widest", 
+                      result.amlVerdict.riskLevel === 'low' ? "text-emerald-600" : "text-amber-500")}>
+                      {result.amlVerdict.riskLevel}
+                    </span>
+                  </div>
+                  <p className="text-sm text-slate-600 leading-relaxed pt-2 italic">"{result.amlVerdict.findings}"</p>
+                </div>
               </div>
             </div>
 
             {result.amlVerdict.approved && (
-              <div className="bg-green-50 border border-green-100 p-4 rounded-xl text-green-700 text-sm">
-                <strong>Éxito:</strong> Su identidad ha sido validada y su perfil ha sido actualizado. Ahora puede participar en la adquisición de tokens.
+              <div className="bg-emerald-50 border border-emerald-100 p-8 rounded-3xl flex items-start gap-6 shadow-xl shadow-emerald-500/5">
+                <CheckCircle2 className="text-emerald-600 shrink-0" size={32} />
+                <div className="space-y-2">
+                  <h4 className="text-lg font-bold text-emerald-800">Verificación Exitosa</h4>
+                  <p className="text-emerald-700 font-medium leading-relaxed">
+                    Su identidad ha sido validada satisfactoriamente. Su perfil ha sido actualizado y ahora cuenta con acceso completo a la adquisición de activos tokenizados en la plataforma PachaNova.
+                  </p>
+                </div>
               </div>
             )}
           </motion.div>
         ) : (
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-8 relative">
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-12 relative">
             {steps.map((step, i) => (
-              <div key={step.id} className="relative">
-                <div className="flex items-center gap-3 mb-4">
+              <div key={step.id} className="relative group">
+                <div className="flex items-center gap-4 mb-6">
                   <div className={cn(
-                    "w-8 h-8 rounded-full flex items-center justify-center text-sm font-bold",
-                    step.status === 'completed' ? "bg-green-500 text-white" : 
-                    step.status === 'current' ? "bg-brand-gold text-white" : "bg-slate-200 text-slate-500"
+                    "w-12 h-12 rounded-2xl flex items-center justify-center text-lg font-bold shadow-lg transition-all",
+                    step.status === 'completed' ? "bg-emerald-500 text-white shadow-emerald-500/20" : 
+                    step.status === 'current' ? "bg-brand-gold text-white shadow-brand-gold/20" : "bg-slate-100 text-slate-400"
                   )}>
                     {step.id}
                   </div>
-                  <h4 className="font-bold text-brand-navy">{step.title}</h4>
+                  <h4 className="text-xl font-serif font-bold text-brand-navy">{step.title}</h4>
                 </div>
-                <p className="text-sm text-slate-500 mb-4">{step.description}</p>
+                <p className="text-sm text-slate-500 leading-relaxed mb-8 font-medium">{step.description}</p>
                 {step.status === 'current' && (
                   <div className="relative">
                     <input 
                       type="file" 
                       accept="image/*" 
                       onChange={handleFileUpload}
-                      className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
+                      className="absolute inset-0 w-full h-full opacity-0 cursor-pointer z-10"
                     />
-                    <button className="w-full py-2 bg-slate-100 hover:bg-slate-200 text-brand-navy text-sm font-bold rounded-lg transition-all flex items-center justify-center gap-2">
-                      <FileText size={16} />
+                    <button className="w-full py-4 bg-brand-navy text-white text-xs font-bold rounded-2xl transition-all flex items-center justify-center gap-3 shadow-xl shadow-brand-navy/20 hover:scale-[1.02] active:scale-[0.98]">
+                      <FileText size={18} />
                       Subir Documento
                     </button>
                   </div>
@@ -167,29 +198,37 @@ export default function KYC() {
         )}
 
         {error && (
-          <div className="mt-6 p-4 bg-red-50 border border-red-100 text-red-600 text-sm rounded-xl flex items-center gap-2">
-            <AlertCircle size={16} />
-            {error}
-          </div>
+          <motion.div 
+            initial={{ opacity: 0, y: 10 }}
+            animate={{ opacity: 1, y: 0 }}
+            className="mt-10 p-6 bg-red-50 border border-red-100 text-red-700 text-sm rounded-2xl flex items-center gap-4 shadow-lg shadow-red-500/5"
+          >
+            <AlertCircle size={24} className="shrink-0" />
+            <span className="font-bold uppercase tracking-widest">{error}</span>
+          </motion.div>
         )}
       </div>
 
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-        <div className="glass-card p-6 border-l-4 border-l-brand-gold">
-          <div className="flex gap-4">
-            <ShieldCheck className="text-brand-gold shrink-0" size={24} />
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
+        <div className="glass-card p-10 bg-white shadow-xl border-l-8 border-l-brand-gold">
+          <div className="flex gap-6">
+            <div className="w-12 h-12 bg-brand-gold/10 rounded-2xl flex items-center justify-center text-brand-gold shrink-0">
+              <ShieldCheck size={28} />
+            </div>
             <div>
-              <h4 className="font-bold text-brand-navy mb-1">Seguridad de Datos</h4>
-              <p className="text-xs text-slate-500">Sus documentos están encriptados bajo estándares bancarios AES-256 y solo son accesibles por nuestro equipo de cumplimiento.</p>
+              <h4 className="text-xl font-serif font-bold text-brand-navy mb-2">Seguridad de Datos</h4>
+              <p className="text-sm text-slate-500 leading-relaxed font-medium">Sus documentos están encriptados bajo estándares bancarios AES-256 y solo son accesibles por nuestro equipo de cumplimiento certificado.</p>
             </div>
           </div>
         </div>
-        <div className="glass-card p-6 border-l-4 border-l-blue-500">
-          <div className="flex gap-4">
-            <AlertCircle className="text-blue-500 shrink-0" size={24} />
+        <div className="glass-card p-10 bg-white shadow-xl border-l-8 border-l-brand-navy">
+          <div className="flex gap-6">
+            <div className="w-12 h-12 bg-brand-navy/10 rounded-2xl flex items-center justify-center text-brand-navy shrink-0">
+              <AlertCircle size={28} />
+            </div>
             <div>
-              <h4 className="font-bold text-brand-navy mb-1">Tiempo de Revisión</h4>
-              <p className="text-xs text-slate-500">El proceso de validación suele tardar entre 24 y 48 horas hábiles una vez completados todos los pasos.</p>
+              <h4 className="text-xl font-serif font-bold text-brand-navy mb-2">Tiempo de Revisión</h4>
+              <p className="text-sm text-slate-500 leading-relaxed font-medium">El proceso de validación automatizado es instantáneo, pero la revisión humana final suele tardar entre 24 y 48 horas hábiles.</p>
             </div>
           </div>
         </div>

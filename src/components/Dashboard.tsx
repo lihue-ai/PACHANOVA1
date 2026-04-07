@@ -11,7 +11,7 @@ import {
   Info
 } from 'lucide-react';
 import { motion } from 'motion/react';
-import { Link } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { 
   AreaChart, 
   Area, 
@@ -36,6 +36,7 @@ const irrData = [
 
 export default function Dashboard() {
   const { profile } = useAuth();
+  const navigate = useNavigate();
   const [transactions, setTransactions] = useState<any[]>([]);
 
   useEffect(() => {
@@ -67,68 +68,55 @@ export default function Dashboard() {
     { label: 'Valor Estimado', value: formatCurrency((profile?.pachaTokens || 0) * 135), icon: TrendingUp, color: 'text-green-600' },
   ];
 
-  const handleInvest = async () => {
-    try {
-      const response = await fetch('/api/checkout', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ 
-          userId: profile?.uid, 
-          tokenCount: 10 // Default purchase for demo
-        }),
-      });
-      const data = await response.json();
-      if (data.url) {
-        window.location.href = data.url;
-      } else {
-        alert("Error al iniciar el pago: " + (data.error || "Desconocido"));
-      }
-    } catch (error) {
-      console.error("Checkout Error:", error);
-    }
+  const handleInvest = () => {
+    navigate('/explorer');
+  };
+
+  const handleViewHistory = () => {
+    navigate('/portfolio');
   };
 
   return (
-    <div className="space-y-8">
+    <div className="space-y-10">
       {/* Stats Grid */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6">
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-8">
         {stats.map((stat, i) => (
           <motion.div
             key={stat.label}
-            initial={{ opacity: 0, scale: 0.95 }}
-            animate={{ opacity: 1, scale: 1 }}
+            initial={{ opacity: 0, y: 20 }}
+            animate={{ opacity: 1, y: 0 }}
             transition={{ delay: i * 0.1 }}
-            className="glass-card p-6 flex items-center gap-4 relative overflow-hidden group"
+            className="glass-card p-8 flex flex-col gap-4 relative overflow-hidden group hover:shadow-xl transition-all duration-500"
           >
-            <div className={cn("p-3 rounded-xl bg-slate-50", stat.color)}>
+            <div className={cn("w-12 h-12 rounded-2xl flex items-center justify-center bg-slate-50", stat.color)}>
               <stat.icon size={24} />
             </div>
             <div>
-              <p className="text-sm text-slate-500 font-medium">{stat.label}</p>
-              <p className="text-2xl font-bold text-brand-navy">{stat.value}</p>
+              <p className="text-[10px] font-bold text-slate-400 uppercase tracking-[0.2em] mb-1">{stat.label}</p>
+              <p className="text-3xl font-serif font-bold text-brand-navy">{stat.value}</p>
             </div>
             {stat.label === 'Tokens $PACHA' && (
               <button 
                 onClick={handleInvest}
-                className="absolute right-4 top-1/2 -translate-y-1/2 bg-brand-gold text-white px-3 py-1 rounded-lg text-xs font-bold shadow-lg hover:bg-brand-gold-light transition-all opacity-0 group-hover:opacity-100"
+                className="mt-4 w-full py-2.5 gold-gradient text-white rounded-xl text-xs font-bold shadow-lg shadow-amber-500/20 hover:scale-[1.02] transition-all"
               >
-                Invertir
+                Adquirir Más
               </button>
             )}
           </motion.div>
         ))}
       </div>
 
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-10">
         {/* IRR Projection Chart */}
-        <div className="lg:col-span-2 glass-card p-8 min-h-[400px] flex flex-col">
-          <div className="flex justify-between items-center mb-6">
+        <div className="lg:col-span-2 glass-card p-10 min-h-[450px] flex flex-col">
+          <div className="flex justify-between items-start mb-10">
             <div>
-              <h3 className="text-lg font-bold text-brand-navy">Proyección de Plusvalía (TIR 37.5%)</h3>
-              <p className="text-xs text-slate-500">Crecimiento proyectado del valor del token a 5 años.</p>
+              <h3 className="text-2xl font-serif font-bold text-brand-navy">Proyección de Plusvalía</h3>
+              <p className="text-sm text-slate-500 font-medium mt-1">Crecimiento proyectado del valor del token Genesis 100.</p>
             </div>
-            <div className="flex items-center gap-2 bg-brand-gold/10 text-brand-gold px-3 py-1 rounded-full text-xs font-bold">
-              <TrendingUp size={14} />
+            <div className="flex items-center gap-2 bg-amber-50 text-brand-gold px-4 py-2 rounded-2xl text-xs font-bold border border-amber-100">
+              <TrendingUp size={16} />
               TIR Objetivo: 37.5%
             </div>
           </div>
@@ -138,49 +126,52 @@ export default function Dashboard() {
               <AreaChart data={irrData}>
                 <defs>
                   <linearGradient id="colorValue" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="5%" stopColor="#B59410" stopOpacity={0.3}/>
+                    <stop offset="5%" stopColor="#B59410" stopOpacity={0.2}/>
                     <stop offset="95%" stopColor="#B59410" stopOpacity={0}/>
                   </linearGradient>
                 </defs>
-                <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#f1f5f9" />
+                <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#f8fafc" />
                 <XAxis 
                   dataKey="year" 
                   axisLine={false} 
                   tickLine={false} 
-                  tick={{ fontSize: 10, fill: '#94a3b8' }}
-                  dy={10}
+                  tick={{ fontSize: 10, fill: '#94a3b8', fontWeight: 600 }}
+                  dy={15}
                 />
                 <YAxis 
                   axisLine={false} 
                   tickLine={false} 
-                  tick={{ fontSize: 10, fill: '#94a3b8' }}
+                  tick={{ fontSize: 10, fill: '#94a3b8', fontWeight: 600 }}
                   tickFormatter={(val) => `$${val}`}
                 />
                 <Tooltip 
                   contentStyle={{ 
                     backgroundColor: '#fff', 
-                    borderRadius: '12px', 
-                    border: 'none', 
-                    boxShadow: '0 10px 15px -3px rgb(0 0 0 / 0.1)' 
+                    borderRadius: '16px', 
+                    border: '1px solid #f1f5f9', 
+                    boxShadow: '0 20px 25px -5px rgb(0 0 0 / 0.1)',
+                    padding: '12px'
                   }}
+                  itemStyle={{ fontWeight: 700, fontSize: '12px' }}
+                  labelStyle={{ fontWeight: 800, color: '#0F172A', marginBottom: '4px' }}
                   formatter={(value: number) => [`$${value.toFixed(2)}`, 'Valor Token']}
                 />
                 <Area 
                   type="monotone" 
                   dataKey="value" 
                   stroke="#B59410" 
-                  strokeWidth={3}
+                  strokeWidth={4}
                   fillOpacity={1} 
                   fill="url(#colorValue)" 
                 />
-                <ReferenceLine y={120} stroke="#94a3b8" strokeDasharray="3 3" label={{ value: 'Precio Inicial', position: 'right', fill: '#94a3b8', fontSize: 10 }} />
+                <ReferenceLine y={120} stroke="#cbd5e1" strokeDasharray="5 5" label={{ value: 'Precio Inicial', position: 'right', fill: '#94a3b8', fontSize: 10, fontWeight: 700 }} />
               </AreaChart>
             </ResponsiveContainer>
           </div>
 
-          <div className="mt-6 p-4 bg-slate-50 rounded-xl flex items-start gap-3">
-            <Info className="text-brand-navy mt-1" size={16} />
-            <p className="text-[11px] text-slate-500 leading-relaxed">
+          <div className="mt-10 p-5 bg-slate-50 rounded-2xl flex items-start gap-4 border border-slate-100">
+            <Info className="text-brand-navy mt-1 shrink-0" size={18} />
+            <p className="text-xs text-slate-500 leading-relaxed font-medium">
               La Tasa Interna de Retorno (TIR) proyectada del 37.5% se basa en la revalorización del suelo en San Bartolo y el desarrollo de infraestructura eco-sostenible. 
               Fórmula aplicada: <span className="font-mono font-bold text-brand-navy">TIR = (Vf/Vi)^(1/n) - 1</span>. 
               Resultados pasados no garantizan rendimientos futuros.
@@ -189,44 +180,48 @@ export default function Dashboard() {
         </div>
 
         {/* Recent Transactions */}
-        <div className="glass-card p-8">
-          <h3 className="text-lg font-bold text-brand-navy mb-6">Transacciones Recientes</h3>
-          <div className="space-y-6">
+        <div className="glass-card p-10 flex flex-col">
+          <h3 className="text-xl font-serif font-bold text-brand-navy mb-8">Transacciones</h3>
+          <div className="space-y-8 flex-1">
             {transactions.map((tx, i) => (
-              <div key={tx.id} className="flex items-center gap-4">
+              <div key={tx.id} className="flex items-center gap-5">
                 <div className={cn(
-                  "p-2 rounded-full",
-                  tx.type === 'dividend' ? "bg-green-100 text-green-600" : "bg-blue-100 text-blue-600"
+                  "w-10 h-10 rounded-xl flex items-center justify-center",
+                  tx.type === 'dividend' ? "bg-emerald-50 text-emerald-600" : "bg-blue-50 text-blue-600"
                 )}>
-                  {tx.type === 'dividend' ? <ArrowUpRight size={16} /> : <ArrowDownRight size={16} />}
+                  {tx.type === 'dividend' ? <ArrowUpRight size={20} /> : <ArrowDownRight size={20} />}
                 </div>
                 <div className="flex-1">
-                  <p className="text-sm font-semibold text-brand-navy">
+                  <p className="text-sm font-bold text-brand-navy">
                     {tx.type === 'dividend' ? 'Dividendo Recibido' : 'Compra de Tokens'}
                   </p>
-                  <p className="text-xs text-slate-400">
+                  <p className="text-[10px] text-slate-400 font-bold uppercase tracking-wider mt-0.5">
                     {new Date(tx.timestamp).toLocaleDateString()}
                   </p>
                 </div>
                 <div className="text-right">
                   <p className={cn(
                     "text-sm font-bold",
-                    tx.type === 'dividend' ? "text-green-600" : "text-brand-navy"
+                    tx.type === 'dividend' ? "text-emerald-600" : "text-brand-navy"
                   )}>
                     {tx.type === 'dividend' ? '+' : '-'}{formatCurrency(tx.amount)}
                   </p>
-                  <p className="text-[10px] text-slate-400 uppercase tracking-wider">Completado</p>
+                  <p className="text-[10px] text-slate-400 font-bold uppercase tracking-tighter">Completado</p>
                 </div>
               </div>
             ))}
             {transactions.length === 0 && (
-              <div className="py-8 text-center text-slate-400 italic text-sm">
-                No hay transacciones registradas.
+              <div className="py-12 text-center">
+                <Clock className="mx-auto text-slate-200 mb-4" size={48} />
+                <p className="text-slate-400 italic text-sm font-medium">No hay transacciones registradas.</p>
               </div>
             )}
           </div>
-          <button className="w-full mt-8 py-2 text-sm font-semibold text-brand-gold hover:text-brand-gold-light transition-colors">
-            Ver todo el historial
+          <button 
+            onClick={handleViewHistory}
+            className="w-full mt-10 py-3 text-xs font-bold text-brand-gold uppercase tracking-widest hover:bg-amber-50 rounded-xl transition-all border border-transparent hover:border-amber-100"
+          >
+            Ver Historial Completo
           </button>
         </div>
       </div>

@@ -1,0 +1,47 @@
+{
+  "entities": {
+    "User": {
+      "title": "User",
+      "description": "Información del inversor institucional.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "description": "ID de autenticación de Firebase." },
+        "displayName": { "type": "string", "description": "Nombre completo del inversor." },
+        "email": { "type": "string", "format": "email", "description": "Correo electrónico corporativo." },
+        "kycStatus": { 
+          "type": "string", 
+          "enum": ["pending", "verified", "rejected"],
+          "description": "Estado de validación de identidad."
+        },
+        "walletBalance": { "type": "number", "description": "Saldo disponible en la billetera (USD)." },
+        "pachaTokens": { "type": "number", "description": "Cantidad de tokens $PACHA adquiridos." },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "kycStatus"]
+    },
+    "Transaction": {
+      "title": "Transaction",
+      "description": "Registro de inversión o movimiento de fondos.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Referencia al usuario." },
+        "type": { "type": "string", "enum": ["investment", "withdrawal", "dividend"] },
+        "amount": { "type": "number", "description": "Monto en USD." },
+        "tokens": { "type": "number", "description": "Tokens $PACHA involucrados." },
+        "status": { "type": "string", "enum": ["completed", "pending", "failed"] },
+        "timestamp": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "type", "amount", "status", "timestamp"]
+    }
+  },
+  "firestore": {
+    "users/{userId}": {
+      "schema": { "$ref": "User" },
+      "description": "Perfiles de usuario."
+    },
+    "users/{userId}/transactions/{transactionId}": {
+      "schema": { "$ref": "Transaction" },
+      "description": "Historial de transacciones del usuario."
+    }
+  }
+}

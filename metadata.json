@@ -1,5 +1,5 @@
 {
   "name": "PachaNova",
   "description": "Plataforma de inversión fraccionada en bienes raíces (RWA) con tokens $PACHA.",
-  "requestFramePermissions": []
+  "requestFramePermissions": ["geolocation"]
 }

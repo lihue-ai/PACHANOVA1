@@ -1,42 +1,89 @@
 import React, { useState, useRef, useMemo, useEffect } from 'react';
-import { Canvas, useFrame } from '@react-three/fiber';
+import { Canvas, useFrame, useThree } from '@react-three/fiber';
 import { OrbitControls, Html, Text, Float, PerspectiveCamera, Sky, Stars, Environment } from '@react-three/drei';
 import * as THREE from 'three';
 import { useAuth } from '../context/AuthContext';
 import { formatCurrency, cn } from '../lib/utils';
 import { motion, AnimatePresence } from 'motion/react';
-import { MapPin, Building2, Info, ShoppingCart, X, ShieldAlert } from 'lucide-react';
+import { MapPin, Building2, Info, ShoppingCart, X, ShieldAlert, Compass } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { collection, onSnapshot } from 'firebase/firestore';
 import { db } from '../firebase';
+import { TilesRenderer } from '3d-tiles-renderer';
+
+// --- Constants ---
+const SAN_BARTOLO_COORDS = {
+  lat: -12.3916, // More precise center for the macro-lot
+  lon: -76.7785,
+  alt: 45 // San Bartolo is slightly above sea level
+};
+
+// 5 Hectares = 50,000 m2. 
+// A square of ~224m x 224m.
+// If we want a grid of 500 parcels (100m2 each), it would be ~22x23.
+// Let's use a 20x25 grid of 10m x 10m parcels (approx 5 hectares).
 
 // --- Components ---
-// ... (Terrain, Parcel, TokenGrid components remain the same)
+
+function GoogleMapsTiles({ onGroupReady }: { onGroupReady: (group: THREE.Group) => void }) {
+  const { camera, gl } = useThree();
+  const tilesRendererRef = useRef<TilesRenderer | null>(null);
+  const groupRef = useRef<THREE.Group>(null!);
+
+  useEffect(() => {
+    const apiKey = import.meta.env.VITE_GOOGLE_MAPS_API_KEY;
+    if (!apiKey || apiKey === "YOUR_GOOGLE_MAPS_API_KEY") {
+      console.warn("VITE_GOOGLE_MAPS_API_KEY is missing. 3D Tiles will not load.");
+    }
+    
+    const url = `https://tile.googleapis.com/v1/3dtiles/datasets/google_photorealistic_3d_tiles/tileset?key=${apiKey}`;
+    
+    const tiles = new TilesRenderer(url);
+    tiles.setCamera(camera);
+    tiles.setResolutionFromRenderer(camera, gl);
+    
+    // Optimization: Adjust error threshold for better performance
+    tiles.errorTarget = 16; // Balanced for FPS
+    
+    // Centering logic using WGS84 to ECEF
+    const lat = SAN_BARTOLO_COORDS.lat * (Math.PI / 180);
+    const lon = SAN_BARTOLO_COORDS.lon * (Math.PI / 180);
+    const a = 6378137;
+    const f = 1 / 298.257223563;
+    const b = a * (1 - f);
+    const e2 = (a * a - b * b) / (a * a);
+    const N = a / Math.sqrt(1 - e2 * Math.sin(lat) * Math.sin(lat));
+    
+    const h = SAN_BARTOLO_COORDS.alt;
+    const x = (N + h) * Math.cos(lat) * Math.cos(lon);
+    const y = (N + h) * Math.cos(lat) * Math.sin(lon);
+    const z = (N * (1 - e2) + h) * Math.sin(lat);
+    
+    tiles.group.position.set(-x, -z, y); 
+    tiles.group.rotation.set(-Math.PI / 2, 0, 0);
+    tiles.group.updateMatrixWorld();
+    
+    tilesRendererRef.current = tiles;
+    groupRef.current.add(tiles.group);
+    onGroupReady(tiles.group);
+
+    return () => {
+      tiles.dispose();
+      if (groupRef.current) groupRef.current.remove(tiles.group);
+    };
+  }, [camera, gl, onGroupReady]);
+
+  useFrame(() => {
+    if (tilesRendererRef.current) {
+      tilesRendererRef.current.update();
+    }
+  });
+
+  return <group ref={groupRef} />;
+}
 
 function Terrain() {
-  // Simple terrain with some relief
-  const meshRef = useRef<THREE.Mesh>(null!);
-  
-  const geometry = useMemo(() => {
-    const geo = new THREE.PlaneGeometry(100, 100, 64, 64);
-    const pos = geo.attributes.position;
-    for (let i = 0; i < pos.count; i++) {
-      const x = pos.getX(i);
-      const y = pos.getY(i);
-      // Simple noise-like relief
-      const z = Math.sin(x * 0.1) * Math.cos(y * 0.1) * 2 + 
-                Math.sin(x * 0.5) * 0.5;
-      pos.setZ(i, z);
-    }
-    geo.computeVertexNormals();
-    return geo;
-  }, []);
-
-  return (
-    <mesh ref={meshRef} geometry={geometry} rotation={[-Math.PI / 2, 0, 0]} position={[0, -2, 0]} receiveShadow>
-      <meshStandardMaterial color="#3d4a35" roughness={0.8} metalness={0.2} flatShading />
-    </mesh>
-  );
+  return <GoogleMapsTiles />;
 }
 
 interface ParcelProps {
@@ -45,9 +92,10 @@ interface ParcelProps {
   onSelect: (id: string | null) => void;
   isSelected: boolean;
   status?: string;
+  args?: [number, number, number];
 }
 
-function Parcel({ position, id, onSelect, isSelected, status }: ParcelProps) {
+function Parcel({ position, id, onSelect, isSelected, status, args = [1.8, 0.4, 1.8] }: ParcelProps) {
   const [hovered, setHovered] = useState(false);
   const meshRef = useRef<THREE.Mesh>(null!);
 
@@ -73,7 +121,7 @@ function Parcel({ position, id, onSelect, isSelected, status }: ParcelProps) {
       }}
       castShadow
     >
-      <boxGeometry args={[1.8, 0.4, 1.8]} />
+      <boxGeometry args={args} />
       <meshStandardMaterial 
         color={isSold ? "#ef4444" : isSelected ? "#10b981" : hovered ? "#34d399" : "#B59410"} 
         emissive={isSold ? "#ef4444" : isSelected ? "#10b981" : hovered ? "#34d399" : "#000000"}
@@ -88,22 +136,52 @@ function Parcel({ position, id, onSelect, isSelected, status }: ParcelProps) {
   );
 }
 
-function TokenGrid({ onSelect, selectedId, parcelStatuses }: { onSelect: (id: string | null) => void, selectedId: string | null, parcelStatuses: Record<string, any> }) {
-  const parcels = useMemo(() => {
+function TokenGrid({ onSelect, selectedId, parcelStatuses, terrainGroup }: { onSelect: (id: string | null) => void, selectedId: string | null, parcelStatuses: Record<string, any>, terrainGroup: THREE.Group }) {
+  const [parcels, setParcels] = useState<any[]>([]);
+  const raycaster = useMemo(() => new THREE.Raycaster(), []);
+  const down = useMemo(() => new THREE.Vector3(0, -1, 0), []);
+
+  useEffect(() => {
     const items = [];
-    const size = 10; // 20x20 grid (400 parcels) for better visualization
-    for (let x = -size; x < size; x++) {
-      for (let z = -size; z < size; z++) {
-        const index = (x + size) * 20 + (z + size) + 1;
+    const rows = 20;
+    const cols = 25;
+    const spacing = 10.5;
+    
+    for (let x = 0; x < rows; x++) {
+      for (let z = 0; z < cols; z++) {
+        const index = x * cols + z + 1;
         const parcelId = `SB-${index.toString().padStart(5, '0')}`;
         items.push({
           id: parcelId,
-          position: [x * 2.2, 0, z * 2.2] as [number, number, number]
+          basePosition: [
+            (x - rows / 2) * spacing, 
+            100, // Start high for raycasting
+            (z - cols / 2) * spacing
+          ] as [number, number, number],
+          position: [
+            (x - rows / 2) * spacing, 
+            0.5, 
+            (z - cols / 2) * spacing
+          ] as [number, number, number]
         });
       }
     }
-    return items;
+    setParcels(items);
   }, []);
+
+  // Periodic height adjustment to snap to terrain as it loads
+  useFrame((state) => {
+    if (state.clock.elapsedTime % 2 < 0.1 && terrainGroup.children.length > 0) {
+      setParcels(prev => prev.map(p => {
+        raycaster.set(new THREE.Vector3(p.basePosition[0], 200, p.basePosition[2]), down);
+        const intersects = raycaster.intersectObjects(terrainGroup.children, true);
+        if (intersects.length > 0) {
+          return { ...p, position: [p.basePosition[0], intersects[0].point.y + 0.1, p.basePosition[2]] };
+        }
+        return p;
+      }));
+    }
+  });
 
   return (
     <group>
@@ -115,6 +193,7 @@ function TokenGrid({ onSelect, selectedId, parcelStatuses }: { onSelect: (id: st
           onSelect={onSelect} 
           isSelected={selectedId === p.id}
           status={parcelStatuses[p.id]?.status}
+          args={[10, 0.2, 10]}
         />
       ))}
     </group>
@@ -129,6 +208,7 @@ export default function Explorer3D() {
   const [parcelStatuses, setParcelStatuses] = useState<Record<string, any>>({});
   const [loadingProgress, setLoadingProgress] = useState(0);
   const [isLoaded, setIsLoaded] = useState(false);
+  const [terrainGroup, setTerrainGroup] = useState<THREE.Group | null>(null);
   const navigate = useNavigate();
 
   useEffect(() => {
@@ -228,13 +308,14 @@ export default function Explorer3D() {
 
       {/* 3D Canvas */}
       <Canvas shadows dpr={[1, 2]}>
-        <PerspectiveCamera makeDefault position={[15, 15, 15]} fov={50} />
+        <PerspectiveCamera makeDefault position={[150, 150, 150]} fov={50} />
         <OrbitControls 
           enableDamping 
           dampingFactor={0.05} 
           maxPolarAngle={Math.PI / 2.1} 
-          minDistance={5} 
-          maxDistance={40}
+          minDistance={20} 
+          maxDistance={500}
+          target={[0, 0, 0]}
         />
         
         {/* Environment */}
@@ -250,8 +331,15 @@ export default function Explorer3D() {
         <Environment preset="sunset" />
 
         {/* Scene */}
-        <Terrain />
-        <TokenGrid onSelect={setSelectedId} selectedId={selectedId} parcelStatuses={parcelStatuses} />
+        <GoogleMapsTiles onGroupReady={setTerrainGroup} />
+        {terrainGroup && (
+          <TokenGrid 
+            onSelect={setSelectedId} 
+            selectedId={selectedId} 
+            parcelStatuses={parcelStatuses} 
+            terrainGroup={terrainGroup}
+          />
+        )}
 
         {/* Selected Parcel Info (3D Overlay) */}
         {selectedId !== null && (
@@ -330,13 +418,23 @@ export default function Explorer3D() {
       </Canvas>
 
       {/* Overlay UI */}
-      <div className="absolute top-6 left-6 pointer-events-none">
-        <div className="glass-card p-4 bg-white/90 backdrop-blur-md border-white/20 shadow-xl">
+      <div className="absolute top-6 left-6 pointer-events-none space-y-4">
+        <div className="glass-card p-4 bg-white/90 backdrop-blur-md border-white/20 shadow-xl pointer-events-auto">
           <h2 className="text-lg font-bold text-brand-navy flex items-center gap-2">
             <MapPin className="text-brand-gold" size={20} />
             Explorador 3D PachaNova
           </h2>
           <p className="text-xs text-slate-500 mt-1">Gemelo Digital del Proyecto San Bartolo</p>
+        </div>
+
+        <div className="glass-card p-3 bg-white/90 backdrop-blur-md border-white/20 shadow-lg w-fit pointer-events-auto flex items-center gap-3">
+          <div className="w-8 h-8 rounded-full bg-brand-navy flex items-center justify-center">
+            <Compass className="text-brand-gold animate-pulse" size={18} />
+          </div>
+          <div>
+            <p className="text-[10px] font-bold text-brand-navy uppercase tracking-tighter">Orientación Norte</p>
+            <p className="text-[9px] text-slate-400">Alineación Cardinal Activa</p>
+          </div>
         </div>
       </div>
 

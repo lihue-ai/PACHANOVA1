@@ -26,10 +26,21 @@ export default function KYC() {
         const base64 = (reader.result as string).split(',')[1];
         
         try {
-          const kycResult = await orchestrateKYC(user.uid, base64);
+          const response = await fetch('/api/kyc/verify', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ userId: user.uid, base64Image: base64 })
+          });
+
+          if (!response.ok) {
+            const errorData = await response.json();
+            throw new Error(errorData.error || 'Error en la verificación');
+          }
+
+          const kycResult = await response.json();
           setResult(kycResult);
         } catch (err: any) {
-          setError("Error en la orquestación de agentes: " + err.message);
+          setError("Error en la verificación: " + err.message);
         } finally {
           setVerifying(false);
         }

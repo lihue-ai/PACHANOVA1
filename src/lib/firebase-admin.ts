@@ -59,8 +59,12 @@ const initializeAdmin = () => {
 const app = initializeAdmin();
 
 // Use getFirestore to specify the databaseId
-// If pachanova-db is not working, it might be due to service account permissions on named databases.
-export const adminDb = app ? getFirestore(app, firebaseConfig.firestoreDatabaseId) : null;
+// If the ID is '(default)' or not provided, use the default database
+export const adminDb = app 
+  ? (firebaseConfig.firestoreDatabaseId && firebaseConfig.firestoreDatabaseId !== '(default)'
+      ? getFirestore(app, firebaseConfig.firestoreDatabaseId)
+      : getFirestore(app))
+  : null;
 export const adminAuth = app ? app.auth() : null;
 export default admin;
 

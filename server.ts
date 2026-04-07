@@ -5,11 +5,15 @@ import { fileURLToPath } from "url";
 import Stripe from "stripe";
 import { adminDb } from "./src/lib/firebase-admin.js";
 import axios from "axios";
-import { mintPachaTokens } from "./src/services/blockchain.js";
+import { mintPachaTokens, registerVerifiedInvestor } from "./src/services/blockchain.js";
 import firebaseConfig from "./firebase-applet-config.json";
+import { GoogleGenAI, Type } from "@google/genai";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
+
+// Initialize Gemini for KYC
+const genAI = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY || "" });
 
 // Initialize Stripe
 const stripe = new Stripe(process.env.STRIPE_SECRET_KEY || "", {
@@ -58,13 +62,11 @@ async function startServer() {
             throw new Error("Firebase Admin DB not initialized");
           }
           const userRef = adminDb.collection("users").doc(userId);
-          const userDoc = await userRef.get();
+          const initialUserDoc = await userRef.get();
           
-          if (userDoc.exists) {
-            const userData = userDoc.data();
-            const currentTokens = userData?.pachaTokens || 0;
-            const newTokens = currentTokens + parseFloat(tokenCount);
-            const walletAddress = userData?.walletAddress;
+          if (initialUserDoc.exists) {
+            const initialUserData = initialUserDoc.data();
+            const walletAddress = initialUserData?.walletAddress;
 
             let mintTxHash = "";
 
@@ -79,6 +81,13 @@ async function startServer() {
 
             // Atomic update in Firestore
             await adminDb.runTransaction(async (t) => {
+              const userDoc = await t.get(userRef);
+              if (!userDoc.exists) throw new Error("User not found during transaction");
+              
+              const userData = userDoc.data();
+              const currentTokens = userData?.pachaTokens || 0;
+              const newTokens = currentTokens + parseFloat(tokenCount);
+
               t.update(userRef, { pachaTokens: newTokens });
               
               // 1. Log Transaction
@@ -137,9 +146,131 @@ async function startServer() {
   // Standard JSON Parser
   app.use(express.json());
 
+  // --- KYC AGENTS (BACKEND ONLY) ---
+
+  async function documentProcessingAgent(base64Image: string): Promise<any> {
+    const response = await genAI.models.generateContent({
+      model: "gemini-3.1-pro-preview",
+      contents: [
+        {
+          parts: [
+            { text: "Actúa como un experto en verificación de documentos de identidad. Extrae el nombre completo, número de identificación y fecha de expiración de este documento. Responde estrictamente en formato JSON." },
+            { inlineData: { mimeType: "image/jpeg", data: base64Image } }
+          ]
+        }
+      ],
+      config: {
+        responseMimeType: "application/json",
+        responseSchema: {
+          type: Type.OBJECT,
+          properties: {
+            fullName: { type: Type.STRING },
+            idNumber: { type: Type.STRING },
+            expiryDate: { type: Type.STRING },
+            confidence: { type: Type.NUMBER }
+          },
+          required: ["fullName", "idNumber", "expiryDate"]
+        }
+      }
+    });
+
+    return JSON.parse(response.text || "{}");
+  }
+
+  async function amlIntelligenceAgent(fullName: string): Promise<any> {
+    const prompt = `Investiga a la persona "${fullName}" en listas de sanciones internacionales (OFAC, ONU, UE) y verifica si tiene estatus de Persona Expuesta Políticamente (PEP). 
+    Determina si representa un riesgo de lavado de activos para una plataforma de inversión inmobiliaria. 
+    Responde en formato JSON con veredicto (approved: boolean), nivel de riesgo (riskLevel: low/medium/high), hallazgos y fuentes (URLs).`;
+
+    const response = await genAI.models.generateContent({
+      model: "gemini-3.1-pro-preview",
+      contents: prompt,
+      config: {
+        tools: [{ googleSearch: {} }],
+        responseMimeType: "application/json",
+        responseSchema: {
+          type: Type.OBJECT,
+          properties: {
+            approved: { type: Type.BOOLEAN },
+            riskLevel: { type: Type.STRING },
+            findings: { type: Type.STRING },
+            sources: { 
+              type: Type.ARRAY,
+              items: { type: Type.STRING }
+            }
+          },
+          required: ["approved", "riskLevel", "findings"]
+        }
+      }
+    });
+
+    return JSON.parse(response.text || "{}");
+  }
+
+  // --- END KYC AGENTS ---
+
   // API Routes
   app.get("/api/health", (req, res) => {
     res.json({ status: "ok", timestamp: new Date().toISOString() });
+  });
+
+  // KYC Verification Endpoint
+  app.post("/api/kyc/verify", async (req, res) => {
+    const { userId, base64Image } = req.body;
+
+    if (!userId || !base64Image) {
+      return res.status(400).json({ error: "Missing userId or base64Image" });
+    }
+
+    try {
+      if (!adminDb) throw new Error("Admin DB not initialized");
+
+      console.log(`[KYC BACKEND] Iniciando verificación para usuario: ${userId}`);
+      
+      // 1. Document Processing
+      const docData = await documentProcessingAgent(base64Image);
+      
+      // 2. AML Intelligence
+      const amlData = await amlIntelligenceAgent(docData.fullName);
+
+      const result = {
+        documentData: {
+          fullName: docData.fullName,
+          idNumber: docData.idNumber,
+          expiryDate: docData.expiryDate
+        },
+        amlVerdict: amlData,
+        confidenceScore: docData.confidence || 0.95
+      };
+
+      // 3. Update Firestore and Blockchain if approved
+      if (result.amlVerdict.approved && result.confidenceScore > 0.8) {
+        const userRef = adminDb.collection("users").doc(userId);
+        const userDoc = await userRef.get();
+        const userData = userDoc.data();
+        
+        const walletAddress = userData?.walletAddress || "0x742d35Cc6634C0532925a3b844Bc454e4438f44e"; // Placeholder
+
+        // Register on Blockchain
+        const blockchainTx = await registerVerifiedInvestor(walletAddress);
+
+        await userRef.update({
+          kycStatus: "verified",
+          verificationDate: new Date(),
+          amlRiskLevel: result.amlVerdict.riskLevel,
+          fullName: result.documentData.fullName,
+          walletAddress: walletAddress,
+          identityRegistryTx: blockchainTx || ""
+        });
+
+        console.log(`[KYC BACKEND] Usuario ${userId} verificado exitosamente.`);
+      }
+
+      res.json(result);
+    } catch (error: any) {
+      console.error("KYC Verification Error:", error);
+      res.status(500).json({ error: error.message });
+    }
   });
 
   // Stripe Checkout Session
@@ -352,9 +483,9 @@ async function startServer() {
         return res.status(404).json({ error: "User not found" });
       }
       
-      const userDoc = userSnap.docs[0];
-      const userData = userDoc.data();
-      const userId = userDoc.id;
+      const userRef = userSnap.docs[0].ref;
+      const initialUserData = userSnap.docs[0].data();
+      const userId = userSnap.docs[0].id;
 
       // Calculate tokens based on Genesis pricing
       const pricePerToken = amount >= 30000 ? 84 : 120;
@@ -362,6 +493,10 @@ async function startServer() {
 
       // Atomic Transaction: Update Parcel + Create Transaction + Update User Balance
       await adminDb.runTransaction(async (transaction) => {
+        const userDoc = await transaction.get(userRef);
+        if (!userDoc.exists) throw new Error("User not found during transaction");
+        const userData = userDoc.data() || {};
+
         // 1. Mark Parcel as SOLD
         if (parcelId) {
           const parcelRef = adminDb.collection("parcels").doc(parcelId);
@@ -385,14 +520,14 @@ async function startServer() {
         });
 
         // 3. Update User Balance
-        transaction.update(userDoc.ref, {
+        transaction.update(userRef, {
           pachaTokens: (userData.pachaTokens || 0) + tokenCount,
           updatedAt: new Date().toISOString()
         });
       });
 
       // Trigger Blockchain Minting (Async)
-      const walletAddress = userData.walletAddress || "0x0000000000000000000000000000000000000000";
+      const walletAddress = initialUserData.walletAddress || "0x0000000000000000000000000000000000000000";
       const txHash = await mintPachaTokens(walletAddress, tokenCount);
 
       // Generate Certificate
@@ -419,19 +554,35 @@ async function startServer() {
     try {
       if (!adminDb) throw new Error("Admin DB not initialized");
       
-      const batch = adminDb.batch();
+      const MAX_BATCH_SIZE = 500;
+      let currentBatch = adminDb.batch();
+      let operationsInBatch = 0;
+
       for (let i = 1; i <= count; i++) {
         const parcelId = `SB-${i.toString().padStart(5, '0')}`;
         const parcelRef = adminDb.collection("parcels").doc(parcelId);
-        batch.set(parcelRef, {
+        
+        currentBatch.set(parcelRef, {
           id: parcelId,
           status: "available",
           price: 120,
           ownerId: null,
           createdAt: new Date().toISOString()
         });
+
+        operationsInBatch++;
+
+        if (operationsInBatch === MAX_BATCH_SIZE) {
+          await currentBatch.commit();
+          currentBatch = adminDb.batch();
+          operationsInBatch = 0;
+        }
       }
-      await batch.commit();
+
+      // Commit any remaining operations
+      if (operationsInBatch > 0) {
+        await currentBatch.commit();
+      }
       
       res.json({ success: true, message: `Initialized ${count} parcels` });
     } catch (error: any) {
@@ -563,15 +714,17 @@ async function startServer() {
       if (!adminDb) throw new Error("Admin DB not initialized");
       
       const userRef = adminDb.collection("users").doc(userId);
-      const userDoc = await userRef.get();
-      const userData = userDoc.data();
-
-      if (!userData || (userData.pachaTokens || 0) < tokens) {
-        return res.status(400).json({ error: "Insufficient tokens" });
-      }
-
       const listingRef = adminDb.collection("listings").doc();
+
       await adminDb.runTransaction(async (transaction) => {
+        const userDoc = await transaction.get(userRef);
+        if (!userDoc.exists) throw new Error("User not found");
+        const userData = userDoc.data() || {};
+
+        if ((userData.pachaTokens || 0) < tokens) {
+          throw new Error("Insufficient tokens");
+        }
+
         // 1. Create Listing
         transaction.set(listingRef, {
           sellerId: userId,
@@ -601,21 +754,21 @@ async function startServer() {
       if (!adminDb) throw new Error("Admin DB not initialized");
       
       const listingRef = adminDb.collection("listings").doc(listingId);
-      const listingDoc = await listingRef.get();
-      
-      if (!listingDoc.exists || listingDoc.data()?.status !== "active") {
-        return res.status(404).json({ error: "Listing not found or inactive" });
-      }
-
-      const listingData = listingDoc.data()!;
-      const sellerId = listingData.sellerId;
-      const tokens = listingData.tokens;
-      const totalPrice = listingData.totalPrice;
-
       const buyerRef = adminDb.collection("users").doc(buyerId);
-      const sellerRef = adminDb.collection("users").doc(sellerId);
 
       await adminDb.runTransaction(async (transaction) => {
+        const listingDoc = await transaction.get(listingRef);
+        
+        if (!listingDoc.exists || listingDoc.data()?.status !== "active") {
+          throw new Error("Listing not found or inactive");
+        }
+
+        const listingData = listingDoc.data()!;
+        const sellerId = listingData.sellerId;
+        const tokens = listingData.tokens;
+        const totalPrice = listingData.totalPrice;
+        const sellerRef = adminDb.collection("users").doc(sellerId);
+
         const buyerDoc = await transaction.get(buyerRef);
         const sellerDoc = await transaction.get(sellerRef);
 
@@ -657,8 +810,11 @@ async function startServer() {
 
         // 5. Update Certificates
         // Invalidate old certificates for seller (simplified: just mark as transferred)
-        const sellerCerts = await adminDb.collection("users").doc(sellerId).collection("certificates")
-          .where("status", "==", "active").limit(1).get();
+        const sellerCerts = await adminDb.collectionGroup("certificates")
+          .where("userId", "==", sellerId)
+          .where("status", "==", "active")
+          .limit(1)
+          .get();
         
         sellerCerts.forEach(cert => {
           transaction.update(cert.ref, { status: "transferred", transferredTo: buyerId });

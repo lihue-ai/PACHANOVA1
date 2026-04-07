@@ -82,10 +82,6 @@ function GoogleMapsTiles({ onGroupReady }: { onGroupReady: (group: THREE.Group) 
   return <group ref={groupRef} />;
 }
 
-function Terrain() {
-  return <GoogleMapsTiles />;
-}
-
 interface ParcelProps {
   position: [number, number, number];
   id: string;
